@@ -10,6 +10,10 @@ on:
       - distribution/release_inputs.py
       - distribution/native_generations.py
       - distribution/beta_inputs.py
+      - distribution/collieglot_inputs.py
+      - distribution/collieglot_served.py
+      - distribution/collieglot-release.json
+      - distribution/collieglot-metadata/**
       - distribution/channel_profile.py
       - distribution/apk_match.py
       - distribution/retained_artifacts.py
@@ -66,6 +70,11 @@ jobs:
         run: |
           python distribution/release_inputs.py native --plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
             --output "$RUNNER_TEMP/native"
+      - name: Stage the pinned Collieglot release and listing
+        run: |
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          python distribution/collieglot_inputs.py --apk "$RUNNER_TEMP/collieglot.apk" \
+            --fastlane "$RUNNER_TEMP/collieglot-metadata" --build-tools "$bt" > "$RUNNER_TEMP/collieglot-inputs.json"
       - name: Check the Beta candidate exactly as the feed would, and export its listing
         env:
           FORCE_BETA_VERIFY: ${{ inputs.force_beta_verify || false }}
@@ -101,6 +110,7 @@ jobs:
             ${{ runner.temp }}/app-metadata/build-inputs/native-artifacts.json
             ${{ runner.temp }}/beta-verified.json
             ${{ runner.temp }}/beta-metadata-inputs.json
+            ${{ runner.temp }}/collieglot-inputs.json
           if-no-files-found: error
           retention-days: 90
       - name: Build the site with a throwaway key
@@ -119,9 +129,10 @@ jobs:
             --native "$RUNNER_TEMP/native" --native-plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
             --latest "$LATEST" --fastlane "$RUNNER_TEMP/app-metadata/fastlane/metadata/android" --keystore "$RUNNER_TEMP/repo.p12" --build-tools "$bt" --preview \
             --previous-site "$RUNNER_TEMP/previous-site" --previous-baseline "$RUNNER_TEMP/deploy-baseline.json" \
+            --collieglot-apk "$RUNNER_TEMP/collieglot.apk" --collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata" \
             "${beta_args[@]}" | tee "$RUNNER_TEMP/site-size.json"
           test ! -e "$RUNNER_TEMP/site/fdroid/beta"
-          jq -e '(.packages | keys) == ["im.collie.app", "im.collie.app.trailblazer"]' \
+          jq -e '(.packages | keys) == ["im.collie.app", "im.collie.app.trailblazer", "org.collieglot.translator"]' \
             "$RUNNER_TEMP/site/fdroid/repo/index-v2.json"
           grep -q 'Collie TrailBlazer (Beta)' "$RUNNER_TEMP/site/index.html"
       - name: Measure the Pages archive using the production tar options

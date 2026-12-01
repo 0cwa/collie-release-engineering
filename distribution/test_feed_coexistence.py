@@ -150,5 +150,13 @@ class FeedCoexistenceTests(unittest.TestCase):
         self.assertEqual(workflow.count('uses: actions/checkout@'),3)
         self.assertNotIn('repository:',workflow)
 
+    def test_preview_stages_collieglot_with_both_existing_packages(self):
+        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/feeds-dry-run.yml').read_text()
+        self.assertIn('distribution/collieglot_inputs.py', workflow)
+        self.assertIn('distribution/collieglot-release.json', workflow)
+        self.assertIn('--collieglot-apk "$RUNNER_TEMP/collieglot.apk"', workflow)
+        self.assertIn('--collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata"', workflow)
+        self.assertIn('["im.collie.app", "im.collie.app.trailblazer", "org.collieglot.translator"]', workflow)
+
 
 if __name__=='__main__':unittest.main()

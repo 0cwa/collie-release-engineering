@@ -484,7 +484,8 @@ def main():
         if not a.collieglot_apk:
             raise ValueError('rebuilding an existing Collieglot feed requires its verified APK and listing')
         if sha256(a.collieglot_apk) != previous.collieglot_release['sha256']:
-            raise ValueError('Collieglot APK differs from the previously signed index')
+            raise ValueError('Collieglot APK conflicts with the previously signed index; '
+                             'publication stopped for manual investigation')
     if a.migration_beta_sha256:
         previous_beta = previous.beta_release if previous else None
         if (not a.beta_apks or not previous_beta or
