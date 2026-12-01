@@ -41,7 +41,7 @@ def render(output,repo_url=None,repo_cert=None,apk_cert=None,download=None,*,sta
         urls=links(repo_url,repo_cert)
         if not isinstance(apk_cert,str) or not re.fullmatch('[0-9a-fA-F]{64}',apk_cert) or not download or urlsplit(download).scheme!='https':raise ValueError('APK certificate / HTTPS download required')
         import qrcode
-        qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M,box_size=8,border=4);qr.add_data(urls['deep']);qr.make(fit=True)
+        qr=qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M,box_size=8,border=4);qr.add_data(urls['https']);qr.make(fit=True)
         qr.make_image(fill_color='#000000',back_color='#ffffff').convert('RGB').save(output/'add-repository.png')
         notice='<p class="status">Local preview. This repository is not published.</p>' if state=='preview' else ''
         intro = ('Add one repository to install Collie (Stable) and Collie TrailBlazer (Beta) side by side.'
