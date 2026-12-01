@@ -44,15 +44,18 @@ class CollieglotInputsTest(unittest.TestCase):
             def __init__(self, _): pass
             def root_tree(self, actual):
                 self.asserted_commit = actual
-                if actual != commit: raise AssertionError('wrong source commit')
+                if actual != subject.LISTING_COMMIT: raise AssertionError('wrong listing commit')
                 return 'root'
             def directory(self, root, path):
                 if (root, path) != ('root', subject.PREFIX): raise AssertionError('wrong listing path')
                 return 'tree'
             def tree(self, tree, *, recursive):
                 return {'en-US/images/icon.png': {'type': 'blob', 'mode': '100644', 'size': 9},
+                        'en-US/images/featureGraphic.png': {'type': 'blob', 'mode': '100644', 'size': 9},
+                        **{f'en-US/{name}': {'type': 'blob', 'mode': '100644', 'size': 5}
+                           for name in ('title.txt', 'short_description.txt', 'full_description.txt', 'changelogs/22.txt')},
                         'en-US/images/phoneScreenshots/large.png': {'type': 'blob', 'mode': '100644', 'size': 9999999}}
-            def blob(self, entry): return b'\x89PNG\r\n\x1a\nX'
+            def blob(self, entry): return b'hello' if entry['size'] == 5 else b'\x89PNG\r\n\x1a\nX'
         identity = {'package': 'org.collieglot.translator', 'version_code': 22,
                     'version_name': '0.1.1', 'apk_certificate_sha256':
                     '1bbe9d70013539dfa950f6042169b28c832cad61cd0dc547573cbdfe92c4ce25'}
@@ -64,6 +67,11 @@ class CollieglotInputsTest(unittest.TestCase):
                 result = subject.stage(root/'app.apk', root/'listing', root, api=api,
                     download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
             self.assertEqual(result['commit'], commit)
+            self.assertEqual(result['listing_commit'], subject.LISTING_COMMIT)
+            for name in ('title.txt', 'short_description.txt', 'full_description.txt', 'changelogs/22.txt'):
+                self.assertEqual((root/'listing/en-US'/name).read_text(), 'hello')
+            self.assertTrue((root/'listing/en-US/images/featureGraphic.png').exists())
+            self.assertFalse((root/'listing/en-US/images/phoneScreenshots').exists())
             self.assertEqual((root/'listing/en-US/images/icon.png').read_bytes(), b'\x89PNG\r\n\x1a\nX')
             ref['object']['sha'] = 'c' * 40
             with patch.object(subject, 'PIN', pin), self.assertRaisesRegex(ValueError, 'tag differs'):

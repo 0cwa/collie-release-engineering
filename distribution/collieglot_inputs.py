@@ -11,6 +11,7 @@ TAG = 'collieglot-v0.1.1'
 ASSET = 'Collieglot-v0.1.1-arm64-v8a.apk'
 PREFIX = 'fastlane/metadata/android'
 PIN = Path(__file__).with_name('collieglot-release.json')
+LISTING_COMMIT = 'f26aa711435a27a157c2316acd1f5388cddcb0a6'
 
 
 def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.download,
@@ -42,11 +43,10 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
     def read(endpoint, limit):
         return metadata_api(endpoint.replace('repos/' + inputs.APP_REPOSITORY + '/', 'repos/' + REPO + '/', 1), limit)
     reader = MetadataReader(read)
-    tree = reader.directory(reader.root_tree(pin['commit']), PREFIX)
+    tree = reader.directory(reader.root_tree(LISTING_COMMIT), PREFIX)
     plan = []
     for path, entry in sorted(reader.tree(tree, recursive=True).items()):
-        # Screenshots are optional and one exceeds the shared metadata image limit.
-        # The verified store text and branded icon are sufficient for this feed.
+        # Inherited screenshots are excluded pending a separately reviewed refresh.
         if '/images/phoneScreenshots/' in path:
             continue
         kind = inputs.listing_kind(path, entry)
@@ -68,7 +68,7 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
         target.write_bytes(data)
     if release() != asset:
         raise ValueError('Collieglot release changed while staging')
-    return {'commit': pin['commit'], 'sha256': pin['sha256'], 'asset_id': asset['asset_id']}
+    return {'commit': pin['commit'], 'listing_commit': LISTING_COMMIT, 'sha256': pin['sha256'], 'asset_id': asset['asset_id']}
 
 
 def main():
