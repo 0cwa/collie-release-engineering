@@ -1,6 +1,7 @@
 import json,tempfile,unittest
 from pathlib import Path
 from PIL import Image
+from unittest.mock import patch
 import binary_repo
 import site_page as s
 class SitePageTest(unittest.TestCase):
@@ -17,6 +18,17 @@ class SitePageTest(unittest.TestCase):
         self.render('preview');png=Image.open(self.root/'preview/add-repository.png');self.assertEqual(png.mode,'RGB');self.assertEqual(png.getpixel((0,0)),(255,255,255));self.assertEqual(set(png.get_flattened_data()),{(0,0,0),(255,255,255)})
         for x in range(png.width):self.assertEqual(png.getpixel((x,20)),(255,255,255))
         html=(self.root/'preview/index.html').read_text();self.assertIn('Local preview',html);self.assertIn('fdroidrepos:',html)
+    def test_qr_encodes_pinned_https_address_while_add_button_keeps_deep_link(self):
+        import qrcode
+        encoded=[];original=qrcode.QRCode.add_data
+        def capture(qr,data,*args,**kwargs):
+            encoded.append(data)
+            return original(qr,data,*args,**kwargs)
+        with patch.object(qrcode.QRCode,'add_data',capture):self.render('preview')
+        urls=s.links('https://repo.collie.im/fdroid/repo/','a'*64)
+        self.assertEqual(encoded,[urls['https']])
+        text=(self.root/'preview/index.html').read_text()
+        self.assertIn('<a class="button" href="'+urls['deep']+'">Add repository</a>',text)
     def test_inactive_and_native_never_offer_add_link_or_qr(self):
         for state in ('inactive','native'):
             self.render(state);html=(self.root/state/'index.html').read_text();self.assertFalse(s.has_add_link(html));self.assertFalse((self.root/state/'add-repository.png').exists());self.assertNotIn('signed index',html)
