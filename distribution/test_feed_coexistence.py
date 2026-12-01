@@ -146,8 +146,8 @@ class FeedCoexistenceTests(unittest.TestCase):
         self.assertIn('--feed-baseline "$RUNNER_TEMP/deploy-baseline.json"',workflow)
         self.assertIn('release_inputs.py metadata --receipt "$RUNNER_TEMP/release-inputs.json"',workflow)
         self.assertIn('--native-plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json"',workflow)
-        # The deploy job and the secret-free Beta check each check out this repository, never the app.
-        self.assertEqual(workflow.count('uses: actions/checkout@'),2)
+        # The deploy and both secret-free checks use this repository, never the app.
+        self.assertEqual(workflow.count('uses: actions/checkout@'),3)
         self.assertNotIn('repository:',workflow)
 
 
