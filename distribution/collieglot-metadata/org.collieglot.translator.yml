@@ -1,0 +1,13 @@
+Categories:
+  - Writing
+License: GPL-3.0-only
+Name: Collieglot
+AuthorName: Collie
+WebSite: https://github.com/0cwa/Collieglot
+SourceCode: https://github.com/0cwa/Collieglot
+IssueTracker: https://github.com/0cwa/Collieglot/issues
+Changelog: https://github.com/0cwa/Collieglot/releases
+AllowedAPKSigningKeys:
+  - '1bbe9d70013539dfa950f6042169b28c832cad61cd0dc547573cbdfe92c4ce25'
+AutoUpdateMode: None
+UpdateCheckMode: None

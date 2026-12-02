@@ -100,7 +100,7 @@ def stage_fastlane(fastlane, work, profile=channels.STABLE):
     shutil.copytree(source, staging)
     if profile == channels.STABLE:
         shutil.copyfile(source / 'en-US/images/icon.png', work / 'collie-icon.png')
-    else:
+    elif profile == channels.BETA:
         # Older immutable TrailBlazer tags have an icon and title but no store descriptions.
         for fallback in sorted((HERE / 'beta-metadata/en-US').glob('*.txt')):
             target = staging / 'en-US' / fallback.name
@@ -260,7 +260,7 @@ def verify_deploy_baseline(path, *, fetch=None):
 
 
 def stage_app(work, fastlane, profile, builds):
-    metadata_path = HERE / ('metadata' if profile == channels.STABLE else 'beta-metadata')
+    metadata_path = HERE.parent / profile.metadata_dir
     metadata_path = metadata_path / f'{profile.package}.yml'
     text = metadata_path.read_text()
     channels.require_apk_trusted(profile)
@@ -277,7 +277,8 @@ def stage_app(work, fastlane, profile, builds):
 
 
 def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fingerprint,
-                 beta_apk=None, beta_fastlane=None, beta_tag=None, previous_beta=None):
+                 beta_apk=None, beta_fastlane=None, beta_tag=None, previous_beta=None,
+                 collieglot_apk=None, collieglot_fastlane=None):
     stable, beta = channels.STABLE, channels.BETA
     builds = []
     for apk in sorted(Path(apks).glob('*.apk')):
@@ -307,6 +308,14 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
         beta_builds = [(code, version, beta_tag, beta_apk)]
         stage_app(work, beta_fastlane, beta, beta_builds)
 
+    glot_builds = []
+    if collieglot_apk is not None:
+        code, version = apk_identity(collieglot_apk, build_tools, channels.COLLIEGLOT)
+        if (code, version) != (22, '0.1.1'):
+            raise ValueError('Collieglot APK version differs from the reviewed release')
+        glot_builds = [(code, version, 'collieglot-v0.1.1', collieglot_apk)]
+        stage_app(work, collieglot_fastlane, channels.COLLIEGLOT, glot_builds)
+
     config = (HERE / 'config.public.yml').read_text()
     config += (f'\nkeystore: {Path(keystore).resolve()}\nrepo_keyalias: collie-repo\n'
                'keystorepass: {env: FDROID_KEYSTORE_PASS}\nkeypass: {env: FDROID_KEYSTORE_PASS}\n'
@@ -318,12 +327,13 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
     # The caller checks the production pin before building. Preview uses its disposable
     # fingerprint and still verifies both index signatures and each real APK signer.
     signing_profile = replace(stable, repository_certificate=fingerprint)
-    additional = (replace(beta, repository_certificate=fingerprint),) if beta_builds else ()
+    additional = tuple(replace(p, repository_certificate=fingerprint) for p, builds_for_p in
+                       ((beta, beta_builds), (channels.COLLIEGLOT, glot_builds)) if builds_for_p)
     repo = work / 'repo'
     index = binary_repo.verify_indexes(repo, fingerprint, signing_profile, additional_profiles=additional)
     if index['repo']['address'].rstrip('/') != REPO_URL.rstrip('/'):
         raise ValueError('generated index address differs from the canonical route')
-    for profile, selected in [(stable, builds)] + ([(beta, beta_builds)] if beta_builds else []):
+    for profile, selected in [(stable, builds)] + ([(beta, beta_builds)] if beta_builds else []) + ([(channels.COLLIEGLOT, glot_builds)] if glot_builds else []):
         expected = {(code, version, sha256(apk), f'{profile.package}_{code}.apk', profile.apk_certificate)
                     for code, version, _tag, apk in selected}
         if binary_repo.release_tuples(index, profile) != expected:
@@ -409,6 +419,8 @@ def main():
                    help='directory holding the new verified trailblazer-beta.apk')
     p.add_argument('--beta-fastlane', type=Path, help='listing exported from the new Beta release tag')
     p.add_argument('--beta-tag', help='new verified immutable TrailBlazer prerelease tag')
+    p.add_argument('--collieglot-apk', type=Path)
+    p.add_argument('--collieglot-fastlane', type=Path)
     p.add_argument('--migration-beta-sha256', help='approved digest of the new updater migration APK')
     p.add_argument('--previous-site',type=Path,
                    help='retain published immutable URLs from this frozen pre-build site snapshot')
@@ -442,6 +454,8 @@ def main():
         if not a.preview and not a.previous_site:
             p.error('a production Beta update needs --previous-site for its versionCode floor')
 
+    if bool(a.collieglot_apk) != bool(a.collieglot_fastlane):
+        p.error('--collieglot-apk and --collieglot-fastlane are required together')
     site = Path(a.site)
     work = site.parent / 'fdroid-work'
     if site.exists() or work.exists():
@@ -466,6 +480,12 @@ def main():
         beta_apk, beta_fastlane, beta_tag, native_plan = carried_beta_inputs(
             previous, site.parent / 'served-beta-inputs')
         a.keep_native_plan.append(native_plan)
+    if previous and previous.collieglot_release:
+        if not a.collieglot_apk:
+            raise ValueError('rebuilding an existing Collieglot feed requires its verified APK and listing')
+        if sha256(a.collieglot_apk) != previous.collieglot_release['sha256']:
+            raise ValueError('Collieglot APK conflicts with the previously signed index; '
+                             'publication stopped for manual investigation')
     if a.migration_beta_sha256:
         previous_beta = previous.beta_release if previous else None
         if (not a.beta_apks or not previous_beta or
@@ -478,7 +498,8 @@ def main():
     beta_release = build_fdroid(
         a.apks, a.fastlane, a.keystore, Path(a.build_tools), work, site, tag=a.latest,
         fingerprint=fingerprint, beta_apk=beta_apk, beta_fastlane=beta_fastlane, beta_tag=beta_tag,
-        previous_beta=previous.beta_release if previous else None)
+        previous_beta=previous.beta_release if previous else None,
+        collieglot_apk=a.collieglot_apk, collieglot_fastlane=a.collieglot_fastlane)
     site_page.render(site, REPO_URL, fingerprint, channels.STABLE.apk_certificate,
                      f'{APP_RELEASES}{a.latest}/collie.apk', state='preview' if a.preview else 'active',
                      include_trailblazer=beta_release is not None)
@@ -491,6 +512,8 @@ def main():
         state['preview'] = True
     if beta_release is not None:
         state['beta'] = beta_release
+    if a.collieglot_apk:
+        state['collieglot'] = {'version_name': '0.1.1', 'version_code': 22}
     if previous:
         native_keep = set(native_paths)
         for plan in a.keep_native_plan:

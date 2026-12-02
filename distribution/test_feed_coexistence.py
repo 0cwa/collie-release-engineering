@@ -146,9 +146,17 @@ class FeedCoexistenceTests(unittest.TestCase):
         self.assertIn('--feed-baseline "$RUNNER_TEMP/deploy-baseline.json"',workflow)
         self.assertIn('release_inputs.py metadata --receipt "$RUNNER_TEMP/release-inputs.json"',workflow)
         self.assertIn('--native-plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json"',workflow)
-        # The deploy job and the secret-free Beta check each check out this repository, never the app.
-        self.assertEqual(workflow.count('uses: actions/checkout@'),2)
+        # The deploy and both secret-free checks use this repository, never the app.
+        self.assertEqual(workflow.count('uses: actions/checkout@'),3)
         self.assertNotIn('repository:',workflow)
+
+    def test_preview_stages_collieglot_with_both_existing_packages(self):
+        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/feeds-dry-run.yml').read_text()
+        self.assertIn('distribution/collieglot_inputs.py', workflow)
+        self.assertIn('distribution/collieglot-release.json', workflow)
+        self.assertIn('--collieglot-apk "$RUNNER_TEMP/collieglot.apk"', workflow)
+        self.assertIn('--collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata"', workflow)
+        self.assertIn('["im.collie.app", "im.collie.app.trailblazer", "org.collieglot.translator"]', workflow)
 
 
 if __name__=='__main__':unittest.main()
