@@ -56,8 +56,13 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
         if '/images/phoneScreenshots/' in path and path not in SCREENSHOTS:
             continue
         kind = inputs.listing_kind(path, entry)
+        if path in SCREENSHOTS and kind != 'png':
+            raise ValueError('reviewed Collieglot screenshots must be PNG files')
         if kind is not None:
             plan.append((path, kind, entry))
+    if screenshots and {path for path, kind, _ in plan
+                        if path in SCREENSHOTS and kind == 'png'} != SCREENSHOTS:
+        raise ValueError('export plan must contain all three reviewed images')
     if not any(path == 'en-US/images/icon.png' for path, _, _ in plan):
         raise ValueError('Collieglot listing requires the branded PNG icon')
     if len(plan) > inputs.MAX_METADATA_FILES or sum(e['size'] for _, _, e in plan) > inputs.MAX_METADATA_BYTES:

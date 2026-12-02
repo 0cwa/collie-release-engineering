@@ -42,6 +42,7 @@ class CollieglotInputsTest(unittest.TestCase):
             return ref if '/git/ref/' in endpoint else release
         class Reader:
             gallery = frozenset()
+            directory_image = False
             def __init__(self, _): pass
             def root_tree(self, actual):
                 self.asserted_commit = actual
@@ -58,6 +59,9 @@ class CollieglotInputsTest(unittest.TestCase):
                         'en-US/images/phoneScreenshots/large.png': {'type': 'blob', 'mode': '100644', 'size': 9999999}}
                 entries.update({name: {'type': 'blob', 'mode': '100644', 'size': 9}
                                 for name in self.gallery})
+                if self.directory_image:
+                    entries['en-US/images/phoneScreenshots/03_model_setup.png'] = {
+                        'type': 'tree', 'mode': '040000', 'size': 0}
                 return entries
             def blob(self, entry): return b'hello' if entry['size'] == 5 else b'\x89PNG\r\n\x1a\nX'
         identity = {'package': 'org.collieglot.translator', 'version_code': 22,
@@ -90,6 +94,13 @@ class CollieglotInputsTest(unittest.TestCase):
                     patch.object(subject.inputs, 'apk_identity', return_value=identity), \
                     self.assertRaisesRegex(ValueError, 'all three reviewed images'):
                 subject.stage(root/'partial.apk', root/'partial', root, api=api,
+                              download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
+            Reader.gallery = subject.SCREENSHOTS
+            Reader.directory_image = True
+            with patch.object(subject, 'PIN', pin), patch.object(subject, 'MetadataReader', Reader), \
+                    patch.object(subject.inputs, 'apk_identity', return_value=identity), \
+                    self.assertRaises(ValueError):
+                subject.stage(root/'directory.apk', root/'directory', root, api=api,
                               download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
             ref['object']['sha'] = 'c' * 40
             with patch.object(subject, 'PIN', pin), self.assertRaisesRegex(ValueError, 'tag differs'):
