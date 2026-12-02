@@ -11,6 +11,9 @@ TAG = 'collieglot-v0.1.1'
 ASSET = 'Collieglot-v0.1.1-arm64-v8a.apk'
 PREFIX = 'fastlane/metadata/android'
 PIN = Path(__file__).with_name('collieglot-release.json')
+LISTING_COMMIT = 'bec388343238b5d73f7e2965661bf2015b5e19fd'
+SCREENSHOTS = frozenset('en-US/images/phoneScreenshots/' + name for name in (
+    '01_translate.png', '02_result.png', '03_model_setup.png'))
 
 
 def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.download,
@@ -42,16 +45,24 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
     def read(endpoint, limit):
         return metadata_api(endpoint.replace('repos/' + inputs.APP_REPOSITORY + '/', 'repos/' + REPO + '/', 1), limit)
     reader = MetadataReader(read)
-    tree = reader.directory(reader.root_tree(pin['commit']), PREFIX)
+    tree = reader.directory(reader.root_tree(LISTING_COMMIT), PREFIX)
     plan = []
-    for path, entry in sorted(reader.tree(tree, recursive=True).items()):
-        # Screenshots are optional and one exceeds the shared metadata image limit.
-        # The verified store text and branded icon are sufficient for this feed.
-        if '/images/phoneScreenshots/' in path:
+    entries = reader.tree(tree, recursive=True)
+    screenshots = SCREENSHOTS.intersection(entries)
+    if screenshots and screenshots != SCREENSHOTS:
+        raise ValueError('Collieglot screenshot gallery must contain all three reviewed images')
+    for path, entry in sorted(entries.items()):
+        # Never publish inherited or otherwise unreviewed screenshots.
+        if '/images/phoneScreenshots/' in path and path not in SCREENSHOTS:
             continue
         kind = inputs.listing_kind(path, entry)
+        if path in SCREENSHOTS and kind != 'png':
+            raise ValueError('reviewed Collieglot screenshots must be PNG files')
         if kind is not None:
             plan.append((path, kind, entry))
+    if screenshots and {path for path, kind, _ in plan
+                        if path in SCREENSHOTS and kind == 'png'} != SCREENSHOTS:
+        raise ValueError('export plan must contain all three reviewed images')
     if not any(path == 'en-US/images/icon.png' for path, _, _ in plan):
         raise ValueError('Collieglot listing requires the branded PNG icon')
     if len(plan) > inputs.MAX_METADATA_FILES or sum(e['size'] for _, _, e in plan) > inputs.MAX_METADATA_BYTES:
@@ -68,7 +79,7 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
         target.write_bytes(data)
     if release() != asset:
         raise ValueError('Collieglot release changed while staging')
-    return {'commit': pin['commit'], 'sha256': pin['sha256'], 'asset_id': asset['asset_id']}
+    return {'commit': pin['commit'], 'listing_commit': LISTING_COMMIT, 'sha256': pin['sha256'], 'asset_id': asset['asset_id']}
 
 
 def main():
