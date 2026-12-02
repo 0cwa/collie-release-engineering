@@ -38,6 +38,15 @@ def sha256(path):
     return h.hexdigest()
 
 
+def verify_collieglot_transition(previous, code, version, digest, reviewed_digest):
+    if (code, version) != (32, '0.2.0') or digest != reviewed_digest:
+        raise ValueError('Collieglot APK differs from the reviewed release')
+    if previous and (code < previous['version_code'] or
+                     (code == previous['version_code'] and
+                      (version != previous['version_name'] or digest != previous['sha256']))):
+        raise ValueError('Collieglot APK conflicts with the previously signed index')
+
+
 def copy_native(native, plan, site):
     # Files sit at their site paths (native-inputs/v<N>/maven/...), as release_inputs.py native stages them.
     records = release_inputs.native_records(json.loads(Path(plan).read_text()))
@@ -311,9 +320,9 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
     glot_builds = []
     if collieglot_apk is not None:
         code, version = apk_identity(collieglot_apk, build_tools, channels.COLLIEGLOT)
-        if (code, version) != (22, '0.1.1'):
+        if (code, version) != (32, '0.2.0'):
             raise ValueError('Collieglot APK version differs from the reviewed release')
-        glot_builds = [(code, version, 'collieglot-v0.1.1', collieglot_apk)]
+        glot_builds = [(code, version, 'collieglot-v0.2.0', collieglot_apk)]
         stage_app(work, collieglot_fastlane, channels.COLLIEGLOT, glot_builds)
 
     config = (HERE / 'config.public.yml').read_text()
@@ -483,9 +492,11 @@ def main():
     if previous and previous.collieglot_release:
         if not a.collieglot_apk:
             raise ValueError('rebuilding an existing Collieglot feed requires its verified APK and listing')
-        if sha256(a.collieglot_apk) != previous.collieglot_release['sha256']:
-            raise ValueError('Collieglot APK conflicts with the previously signed index; '
-                             'publication stopped for manual investigation')
+    if a.collieglot_apk:
+        code, version = apk_identity(a.collieglot_apk, a.build_tools, channels.COLLIEGLOT)
+        pin = json.loads((HERE / 'collieglot-release.json').read_text())
+        verify_collieglot_transition(previous.collieglot_release if previous else None,
+                                    code, version, sha256(a.collieglot_apk), pin['sha256'])
     if a.migration_beta_sha256:
         previous_beta = previous.beta_release if previous else None
         if (not a.beta_apks or not previous_beta or
@@ -513,7 +524,7 @@ def main():
     if beta_release is not None:
         state['beta'] = beta_release
     if a.collieglot_apk:
-        state['collieglot'] = {'version_name': '0.1.1', 'version_code': 22}
+        state['collieglot'] = {'version_name': '0.2.0', 'version_code': 32}
     if previous:
         native_keep = set(native_paths)
         for plan in a.keep_native_plan:
