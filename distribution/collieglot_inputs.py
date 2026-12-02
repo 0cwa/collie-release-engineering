@@ -12,6 +12,8 @@ ASSET = 'Collieglot-v0.1.1-arm64-v8a.apk'
 PREFIX = 'fastlane/metadata/android'
 PIN = Path(__file__).with_name('collieglot-release.json')
 LISTING_COMMIT = 'f26aa711435a27a157c2316acd1f5388cddcb0a6'
+SCREENSHOTS = frozenset('en-US/images/phoneScreenshots/' + name for name in (
+    '01_translate.png', '02_result.png', '03_model_setup.png'))
 
 
 def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.download,
@@ -45,9 +47,13 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
     reader = MetadataReader(read)
     tree = reader.directory(reader.root_tree(LISTING_COMMIT), PREFIX)
     plan = []
-    for path, entry in sorted(reader.tree(tree, recursive=True).items()):
-        # Inherited screenshots are excluded pending a separately reviewed refresh.
-        if '/images/phoneScreenshots/' in path:
+    entries = reader.tree(tree, recursive=True)
+    screenshots = SCREENSHOTS.intersection(entries)
+    if screenshots and screenshots != SCREENSHOTS:
+        raise ValueError('Collieglot screenshot gallery must contain all three reviewed images')
+    for path, entry in sorted(entries.items()):
+        # Never publish inherited or otherwise unreviewed screenshots.
+        if '/images/phoneScreenshots/' in path and path not in SCREENSHOTS:
             continue
         kind = inputs.listing_kind(path, entry)
         if kind is not None:
