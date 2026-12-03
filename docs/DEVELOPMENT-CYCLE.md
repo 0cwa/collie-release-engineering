@@ -30,6 +30,12 @@ Then:
 - A landing task doesn't build new checks; note them for later. A check added during a task doesn't hold PRs that were already open, but a real bug it finds in a PR's own code gets fixed in that PR.
 - Before each later merge in a task, look at `main`'s latest finished `PR checks` run (`gh run list --branch main --workflow pr.yml --limit 3`) without waiting for a running one. If a merged PR turned it red, fix or revert that in a PR before merging other app code.
 
+### Related PRs
+
+- Keep unrelated features in independent PRs. Before refreshing related open PRs, inspect their diffs and rehearse the combined tree locally. If both changes combine cleanly and the parent is ready, merge it first and refresh the child once, only if the rules above call for it.
+- When one feature depends on another or concurrent edits repeatedly conflict in shared code, give one person or agent ownership of the base. Stack the child on a pinned parent commit and publish the resolved child once it can receive the intended CI checks and approvals. If targeting the parent branch omits required checks, layer checks or approvals, stage the combined resolution on a signed local branch. Open or update the child PR against `main` once the parent lands.
+- Keep each feature's review separate, preserve signed commits, and satisfy the protected `main` checks before merging. Record the parent PR and commit, the child head, the intended next merge, and verification of any changed behavior in the combined tree in the PR.
+
 ## Upstream upgrades (Signal / Molly)
 
 Decided 2026-11-21: upstream code lands as real Git merges, so Git records what Collie has taken and later merges start from the last one. Take every Signal tag, and Molly's branch when it moves, as one ordinary app PR. To see what is waiting and get the exact command, run `python3 tools/upstreams/status.py` (read-only; see the [source registry](../upstreams/README.md#whats-waiting-upstream)):
