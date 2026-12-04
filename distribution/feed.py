@@ -493,7 +493,7 @@ def main():
         if not a.collieglot_apk:
             raise ValueError('rebuilding an existing Collieglot feed requires its verified APK and listing')
     if a.collieglot_apk:
-        code, version = apk_identity(a.collieglot_apk, a.build_tools, channels.COLLIEGLOT)
+        code, version = apk_identity(a.collieglot_apk, Path(a.build_tools), channels.COLLIEGLOT)
         pin = json.loads((HERE / 'collieglot-release.json').read_text())
         verify_collieglot_transition(previous.collieglot_release if previous else None,
                                     code, version, sha256(a.collieglot_apk), pin['sha256'])

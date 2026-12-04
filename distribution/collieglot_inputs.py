@@ -11,7 +11,7 @@ TAG = 'collieglot-v0.2.0'
 ASSET = 'Collieglot-v0.2.0-arm64-v8a.apk'
 PREFIX = 'fastlane/metadata/android'
 PIN = Path(__file__).with_name('collieglot-release.json')
-LISTING_COMMIT = 'bec388343238b5d73f7e2965661bf2015b5e19fd'
+LISTING_COMMIT = 'ff47d206ddd387325eab44b694ab8489d662494c'
 SCREENSHOTS = frozenset('en-US/images/phoneScreenshots/' + name for name in (
     '01_translate.png', '02_result.png', '03_model_setup.png'))
 
