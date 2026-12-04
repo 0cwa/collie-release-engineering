@@ -22,7 +22,7 @@ def verify_entry(path):
 
 
 def verify_apk(size, digest):
-    url = 'https://repo.collie.im/fdroid/repo/org.collieglot.translator_22.apk'
+    url = 'https://repo.collie.im/fdroid/repo/org.collieglot.translator_32.apk'
     request = urllib.request.Request(url, headers={'Cache-Control': 'no-cache, no-store', 'Pragma': 'no-cache'})
     with urllib.request.urlopen(request, timeout=60) as response:
         final = urlparse(response.geturl())
@@ -67,7 +67,7 @@ def check(work, *, fetch=feed._read_origin, entry_reader=verify_entry, apk_reade
             version.get('releaseChannels') not in (None, []) for version in package['versions'].values()):
         raise ValueError('live Collieglot release channels must be absent or empty')
     releases = binary_repo.release_tuples(data, channels.COLLIEGLOT)
-    expected = (22, '0.1.1', pin['sha256'], 'org.collieglot.translator_22.apk', channels.COLLIEGLOT.apk_certificate)
+    expected = (32, '0.2.0', pin['sha256'], 'org.collieglot.translator_32.apk', channels.COLLIEGLOT.apk_certificate)
     if releases != {expected}:
         raise ValueError('live signed Collieglot index entry differs from the reviewed APK')
     size = next(iter(package['versions'].values()))['file']['size']

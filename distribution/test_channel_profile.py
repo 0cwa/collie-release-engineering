@@ -142,14 +142,14 @@ class ChannelProfileTest(unittest.TestCase):
             (listing / 'en-US/images/icon.png').write_bytes(b'icon')
             items = ((channels.STABLE, 102, '8.35.2', stable),
                      (channels.BETA, 205, '8.36.0', beta),
-                     (channels.COLLIEGLOT, 22, '0.1.1', glot))
+                     (channels.COLLIEGLOT, 32, '0.2.0', glot))
             metadata = {'categories': ['Internet'], **{key: {'en-US': 'listing'}
                         for key in ('name', 'summary', 'description', 'icon')}}
             index = {'repo': {'address': channels.REPOSITORY_URL},
                      'packages': {p.package: {'metadata': metadata} for p, _, _, _ in items}}
             versions = {p.package: {(code, version, feed.sha256(apk), f'{p.package}_{code}.apk', p.apk_certificate)}
                         for p, code, version, apk in items}
-            with patch.object(feed, 'apk_identity', side_effect=[(102, '8.35.2'), (205, '8.36.0'), (22, '0.1.1')]), \
+            with patch.object(feed, 'apk_identity', side_effect=[(102, '8.35.2'), (205, '8.36.0'), (32, '0.2.0')]), \
                     patch.object(feed.subprocess, 'run'), \
                     patch.object(feed.binary_repo, 'verify_indexes', return_value=index) as verify, \
                     patch.object(feed.binary_repo, 'release_tuples', side_effect=lambda _, p: versions[p.package]):
@@ -159,7 +159,7 @@ class ChannelProfileTest(unittest.TestCase):
                     collieglot_apk=glot, collieglot_fastlane=listing)
             self.assertEqual(verify.call_args.kwargs['additional_profiles'], (channels.BETA, channels.COLLIEGLOT))
             self.assertEqual({p.name for p in (root/'site/fdroid/repo').glob('*.apk')},
-                {'im.collie.app_102.apk', 'im.collie.app.trailblazer_205.apk', 'org.collieglot.translator_22.apk'})
+                {'im.collie.app_102.apk', 'im.collie.app.trailblazer_205.apk', 'org.collieglot.translator_32.apk'})
 
     def test_beta_apk_package_and_signer_must_match_channel_profile(self):
         profile=replace(channels.BETA,apk_certificate='a'*64,repository_certificate='b'*64)

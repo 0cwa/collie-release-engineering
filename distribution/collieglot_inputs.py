@@ -7,11 +7,11 @@ import release_inputs as inputs
 from release_inputs import MetadataReader
 
 REPO = '0cwa/Collieglot'
-TAG = 'collieglot-v0.1.1'
-ASSET = 'Collieglot-v0.1.1-arm64-v8a.apk'
+TAG = 'collieglot-v0.2.0'
+ASSET = 'Collieglot-v0.2.0-arm64-v8a.apk'
 PREFIX = 'fastlane/metadata/android'
 PIN = Path(__file__).with_name('collieglot-release.json')
-LISTING_COMMIT = 'bec388343238b5d73f7e2965661bf2015b5e19fd'
+LISTING_COMMIT = 'ff47d206ddd387325eab44b694ab8489d662494c'
 SCREENSHOTS = frozenset('en-US/images/phoneScreenshots/' + name for name in (
     '01_translate.png', '02_result.png', '03_model_setup.png'))
 
@@ -40,7 +40,7 @@ def stage(apk, listing, tools, *, api=inputs.github_read, download=inputs.downlo
     download(asset['url'], apk, asset['bytes'], pin['sha256'], hosts=inputs.ASSET_HOSTS)
     identity = inputs.apk_identity(apk, tools)
     if (identity['package'], identity['version_code'], identity['version_name'], identity['apk_certificate_sha256']) != (
-        'org.collieglot.translator', 22, '0.1.1', '1bbe9d70013539dfa950f6042169b28c832cad61cd0dc547573cbdfe92c4ce25'):
+        'org.collieglot.translator', 32, '0.2.0', '1bbe9d70013539dfa950f6042169b28c832cad61cd0dc547573cbdfe92c4ce25'):
         raise ValueError('Collieglot package, version or signer differs from reviewed release')
     def read(endpoint, limit):
         return metadata_api(endpoint.replace('repos/' + inputs.APP_REPOSITORY + '/', 'repos/' + REPO + '/', 1), limit)

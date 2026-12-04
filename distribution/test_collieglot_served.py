@@ -14,10 +14,10 @@ import collieglot_served as served
 class ServedCollieglotTest(unittest.TestCase):
     def test_signed_entry_must_reference_exact_pinned_release(self):
         digest = hashlib.sha256(b'apk').hexdigest()
-        apk = 'org.collieglot.translator_22.apk'
+        apk = 'org.collieglot.translator_32.apk'
         data = {'repo': {'address': channels.REPOSITORY_URL, 'timestamp': 3}, 'packages': {
             channels.COLLIEGLOT.package: {'metadata': {'preferredSigner': channels.COLLIEGLOT.apk_certificate}, 'versions': {digest: {
-                'manifest': {'versionCode': 22, 'versionName': '0.1.1',
+                'manifest': {'versionCode': 32, 'versionName': '0.2.0',
                     'signer': {'sha256': [channels.COLLIEGLOT.apk_certificate]}},
                 'file': {'name': '/' + apk, 'sha256': digest, 'size': 3}}}}}}
         def check(data, expected=digest, corrupt=False, bad_signature=False):
@@ -62,7 +62,7 @@ class ServedCollieglotTest(unittest.TestCase):
     def test_live_apk_requires_canonical_origin_size_and_pinned_bytes(self):
         class Response(io.BytesIO):
             status = 200
-            def geturl(self): return 'https://repo.collie.im/fdroid/repo/org.collieglot.translator_22.apk'
+            def geturl(self): return 'https://repo.collie.im/fdroid/repo/org.collieglot.translator_32.apk'
         digest = hashlib.sha256(b'apk').hexdigest()
         with patch.object(served.urllib.request, 'urlopen', return_value=Response(b'apk')):
             served.verify_apk(3, digest)
@@ -73,7 +73,7 @@ class ServedCollieglotTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'exceeds signed size'):
                 served.verify_apk(3, digest)
         class Redirected(Response):
-            def geturl(self): return 'https://other.example/org.collieglot.translator_22.apk'
+            def geturl(self): return 'https://other.example/org.collieglot.translator_32.apk'
         with patch.object(served.urllib.request, 'urlopen', return_value=Redirected(b'apk')):
             with self.assertRaisesRegex(ValueError, 'canonical HTTPS origin'):
                 served.verify_apk(3, digest)

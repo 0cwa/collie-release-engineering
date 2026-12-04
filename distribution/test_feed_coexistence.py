@@ -17,6 +17,17 @@ def served_inventory(files):
 
 
 class FeedCoexistenceTests(unittest.TestCase):
+    def test_collieglot_upgrade_requires_reviewed_digest_and_no_rollback(self):
+        old = {'version_code': 22, 'version_name': '0.1.1', 'sha256': 'a' * 64}
+        current = {'version_code': 32, 'version_name': '0.2.0', 'sha256': 'b' * 64}
+        feed.verify_collieglot_transition(old, 32, '0.2.0', 'b' * 64, 'b' * 64)
+        feed.verify_collieglot_transition(current, 32, '0.2.0', 'b' * 64, 'b' * 64)
+        for previous, digest, pin in ((current, 'c' * 64, 'c' * 64),
+                                       (old, 'c' * 64, 'b' * 64),
+                                       ({**current, 'version_code': 33}, 'b' * 64, 'b' * 64)):
+            with self.assertRaises(ValueError):
+                feed.verify_collieglot_transition(previous, 32, '0.2.0', digest, pin)
+
     def setUp(self):
         self.beta={'fdroid/beta/repo/entry.jar':b'beta-index','fdroid/beta/repo/index-v2.json':b'{"beta":true}'}
         self.stable={'fdroid/repo/entry.jar':b'stable-index','fdroid/repo/index-v2.json':b'{"stable":true}',

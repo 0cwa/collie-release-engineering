@@ -42,7 +42,7 @@ BETA = ChannelProfile(
 
 COLLIEGLOT = ChannelProfile(
     name='collieglot', package='org.collieglot.translator', app_title='Collieglot',
-    tag_prefix='collieglot-v', apk_asset='Collieglot-v0.1.1-arm64-v8a.apk',
+    tag_prefix='collieglot-v', apk_asset='Collieglot-v0.2.0-arm64-v8a.apk',
     repository_url=REPOSITORY_URL, metadata_dir='distribution/collieglot-metadata',
     apk_certificate='1bbe9d70013539dfa950f6042169b28c832cad61cd0dc547573cbdfe92c4ce25',
     repository_certificate=REPOSITORY_CERTIFICATE, source_branch='master',
