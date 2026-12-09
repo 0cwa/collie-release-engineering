@@ -33,15 +33,31 @@
       "route": "selective-feature",
       "discovery_ref": "refs/tags/*-JW",
       "snapshot": {
-        "ref": "refs/tags/v8.36.0.0-JW",
-        "commit": "8f4ad8577344e844945ee8e73d95fd1fcc7208bc",
+        "ref": "refs/tags/v8.38.2.0-JW",
+        "commit": "edb0a3fcc89271d92e76b32597ab5942385ca892",
         "ref_origin": "upstream",
         "signal_base": {
-          "ref": "refs/tags/v8.36.0",
-          "commit": "b8544a813786e2442f145735e500e78df6a33014"
+          "ref": "refs/tags/v8.38.2",
+          "commit": "a9e65a59fbe7780966d2d3cf15623e9d2a0c2541"
         }
       },
       "ledger": "johanw666/review.json"
+    },
+    {
+      "id": "backchannel",
+      "repository": "mikesimone/backchannel-android",
+      "route": "selective-feature",
+      "discovery_ref": "refs/tags/v*",
+      "snapshot": {
+        "ref": "refs/tags/v8.37.3-2-bc26",
+        "commit": "7c52762d737c10d71fb7fa950df5534a455c08de",
+        "ref_origin": "upstream",
+        "signal_base": {
+          "ref": "refs/tags/v8.37.3",
+          "commit": "2dd57038758b7630c028dcfd5eaf4e27acc0b11a"
+        }
+      },
+      "ledger": "backchannel/review.json"
     }
   ]
 }

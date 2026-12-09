@@ -13,6 +13,7 @@ the [development cycle](../docs/DEVELOPMENT-CYCLE.md).
 | [Signal](https://github.com/signalapp/Signal-Android) | `upstream-merge` | Merge an explicitly selected Signal tag; the verified upstream parent is recorded in app history. |
 | [Molly](https://github.com/mollyim/mollyim-android) | `upstream-merge` | Merge an explicitly selected Molly branch at a resolved commit; the branch and verified upstream parent are recorded in app history. |
 | [Johan's fork](https://github.com/johanw666/Signal-Android) | `selective-feature` | Review custom `*-JW` snapshots, with the corresponding Signal base pinned separately, and port individual features. |
+| [Backchannel](https://github.com/mikesimone/backchannel-android) | `selective-feature` | Review custom `v*-bc*` Molly-fork snapshots, with the corresponding Signal base pinned separately, and port individual features. |
 | [Signal-FOSS](https://github.com/tw-hx/Signal-Android) | `historical-only` | Preserve the archived snapshot and `archive/patch-forest/forks/signal-foss/provenance.json`; no new discovery or import route. |
 
 ## Source-route contract

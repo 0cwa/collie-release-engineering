@@ -1,6 +1,19 @@
-# Johan fork review: 2026-11-14
+# Johan fork review: 2026-12-09 (updated from 2026-11-14)
 
-## Scope and provenance
+## 2026-12-09 follow-up: `v8.38.2.0-JW`
+
+Reviewed [`v8.38.2.0-JW`](https://github.com/johanw666/Signal-Android/tree/v8.38.2.0-JW),
+commit [`edb0a3fcc89271d92e76b32597ab5942385ca892`](https://github.com/johanw666/Signal-Android/commit/edb0a3fcc89271d92e76b32597ab5942385ca892),
+against its clean Signal parent
+[`a9e65a59fbe7780966d2d3cf15623e9d2a0c2541`](https://github.com/signalapp/Signal-Android/commit/a9e65a59fbe7780966d2d3cf15623e9d2a0c2541)
+(`v8.38.2`), and compared its custom delta against the earlier `v8.36.0.0-JW` snapshot:
+
+- No new feature families were added since `v8.36.0.0-JW`.
+- The only new non-translation file in the custom diff is a 5-line helper (`createAttachmentSecretFromString`) in `core/util/src/main/java/org/signal/core/util/crypto/AttachmentSecretProvider.java` supporting the rejected `EncryptedBackupExporter.java`, alongside minor rebase adjustments in `EncryptedBackupExporter.java`, `app/build.gradle.kts`, and `README.md`.
+- The deferred `group-admission-policy` defects in `GroupsV2StateProcessor.kt` (`addedBy!!` before its null check, unused `mayAdd` in the full-member path, and inverted linked-device pending-member check) remain unchanged.
+- All feature decisions and historical `v8.36.0.0-JW` integration records remain unchanged.
+
+## Initial review scope and provenance (2026-11-14)
 
 Reviewed [`v8.36.0.0-JW`](https://github.com/johanw666/Signal-Android/tree/v8.36.0.0-JW),
 commit [`8f4ad8577344e844945ee8e73d95fd1fcc7208bc`](https://github.com/johanw666/Signal-Android/commit/8f4ad8577344e844945ee8e73d95fd1fcc7208bc),

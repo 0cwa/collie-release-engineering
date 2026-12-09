@@ -1,9 +1,9 @@
 {
   "schema": 2,
   "source": "johanw666",
-  "reviewed_head": "8f4ad8577344e844945ee8e73d95fd1fcc7208bc",
-  "reviewed_date": "2026-11-14",
-  "scope": "Selected fork features at 8.36.0.0-JW; this is not an audit of every reachable commit.",
+  "reviewed_head": "edb0a3fcc89271d92e76b32597ab5942385ca892",
+  "reviewed_date": "2026-12-09",
+  "scope": "Selected fork features at v8.38.2.0-JW (re-checked against v8.36.0.0-JW); this is not an audit of every reachable commit.",
   "features": [
     {
       "id": "group-profile-sharing",
@@ -77,8 +77,8 @@
       "id": "plaintext-and-cross-app-exports",
       "title": "Raw database, XML and WhatsApp import/export tools",
       "status": "rejected",
-      "upstream_commits": ["8f4ad8577344e844945ee8e73d95fd1fcc7208bc"],
-      "paths": ["app/src/main/java/org/thoughtcrime/securesms/database/EncryptedBackupExporter.java", "app/src/main/java/org/thoughtcrime/securesms/util/FileUtilsJW.java", "app/src/main/java/org/thoughtcrime/securesms/database/PlaintextBackupExporter.java", "app/src/main/java/org/thoughtcrime/securesms/database/PlaintextBackupImporter.java", "app/src/main/java/org/thoughtcrime/securesms/database/WhatsappBackupImporter.java", "app/src/main/AndroidManifest.xml"],
+      "upstream_commits": ["8f4ad8577344e844945ee8e73d95fd1fcc7208bc", "edb0a3fcc89271d92e76b32597ab5942385ca892"],
+      "paths": ["app/src/main/java/org/thoughtcrime/securesms/database/EncryptedBackupExporter.java", "app/src/main/java/org/thoughtcrime/securesms/util/FileUtilsJW.java", "app/src/main/java/org/thoughtcrime/securesms/database/PlaintextBackupExporter.java", "app/src/main/java/org/thoughtcrime/securesms/database/PlaintextBackupImporter.java", "app/src/main/java/org/thoughtcrime/securesms/database/WhatsappBackupImporter.java", "app/src/main/AndroidManifest.xml", "core/util/src/main/java/org/signal/core/util/crypto/AttachmentSecretProvider.java"],
       "reason": "Do not import these implementations: raw export stages database/attachment secrets in external plaintext files; an empty password selects an unencrypted ZIP; archive failure is ignored before raw files are deleted; the feature family also adds MANAGE_EXTERNAL_STORAGE. Any future migration feature needs its own narrow storage and confidentiality design."
     },
     {
