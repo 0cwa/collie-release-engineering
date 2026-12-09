@@ -68,12 +68,12 @@ class UpstreamSourcesTest(unittest.TestCase):
         })
         self.assertEqual(self.source("johanw666")["discovery_ref"], "refs/tags/*-JW")
         self.assertEqual(self.source("johanw666")["snapshot"], {
-            "ref": "refs/tags/v8.36.0.0-JW",
-            "commit": "8f4ad8577344e844945ee8e73d95fd1fcc7208bc",
+            "ref": "refs/tags/v8.38.2.0-JW",
+            "commit": "edb0a3fcc89271d92e76b32597ab5942385ca892",
             "ref_origin": "upstream",
             "signal_base": {
-                "ref": "refs/tags/v8.36.0",
-                "commit": "b8544a813786e2442f145735e500e78df6a33014",
+                "ref": "refs/tags/v8.38.2",
+                "commit": "a9e65a59fbe7780966d2d3cf15623e9d2a0c2541",
             },
         })
         self.assertEqual(self.source("signal-foss")["snapshot"], {
@@ -85,8 +85,8 @@ class UpstreamSourcesTest(unittest.TestCase):
 
     def test_checked_in_integrations_record_distinct_historical_targets(self):
         ledger = registry.read_json(ROOT / "upstreams/johanw666/review.json")
-        self.assertEqual(ledger["reviewed_head"], "8f4ad8577344e844945ee8e73d95fd1fcc7208bc")
-        self.assertEqual(ledger["reviewed_date"], "2026-11-14")
+        self.assertEqual(ledger["reviewed_head"], "edb0a3fcc89271d92e76b32597ab5942385ca892")
+        self.assertEqual(ledger["reviewed_date"], "2026-12-09")
         features = {feature["id"]: feature for feature in ledger["features"]}
         expected = {
             "group-profile-sharing": (142, "main", "4772439eefd3b24ecc5a69441d80f291707add48", "adapted"),
@@ -99,7 +99,7 @@ class UpstreamSourcesTest(unittest.TestCase):
                 "pr": f"https://github.com/0cwa/collieim-android/pull/{pr}",
                 "target_branch": target,
                 "merge_commit": commit,
-                "source_head": ledger["reviewed_head"],
+                "source_head": "8f4ad8577344e844945ee8e73d95fd1fcc7208bc",
                 "layer": feature["application"]["layer"],
                 "integration": integration,
             }])
