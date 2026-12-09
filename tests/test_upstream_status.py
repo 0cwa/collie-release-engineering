@@ -15,6 +15,7 @@ ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.inva
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 PINNED = "edb0a3fcc89271d92e76b32597ab5942385ca892"
+BACKCHANNEL_PINNED = "7c52762d737c10d71fb7fa950df5534a455c08de"
 
 
 def git(repo, *args):
@@ -33,6 +34,7 @@ class UpstreamStatusTest(unittest.TestCase):
         self.signal = self.upstream("signal")
         self.molly = self.upstream("molly")
         self.johan = self.upstream("johan")
+        self.backchannel = self.upstream("backchannel")
         self.app = self.dir / "app"
         self.app.mkdir()
         git(self.app, "init", "-q", "-b", "main")
@@ -68,8 +70,14 @@ class UpstreamStatusTest(unittest.TestCase):
         """A registry root whose Johan pins point at the fixture's commits."""
         root = self.dir / "registry"
         (root / "upstreams/johanw666").mkdir(parents=True, exist_ok=True)
-        for name in ("sources.json", "johanw666/review.json"):
-            text = (ROOT / "upstreams" / name).read_text(encoding="utf-8").replace(PINNED, self.johan_base)
+        (root / "upstreams/backchannel").mkdir(parents=True, exist_ok=True)
+        for name in ("sources.json", "johanw666/review.json", "backchannel/review.json"):
+            text = (
+                (ROOT / "upstreams" / name)
+                .read_text(encoding="utf-8")
+                .replace(PINNED, self.johan_base)
+                .replace(BACKCHANNEL_PINNED, self.backchannel_base)
+            )
             (root / "upstreams" / name).write_text(text, encoding="utf-8")
         registry = json.loads((root / "upstreams/sources.json").read_text(encoding="utf-8"))
         for source in registry["sources"]:
@@ -87,10 +95,13 @@ class UpstreamStatusTest(unittest.TestCase):
         for tag in tags:
             self.commit(self.johan, "j.txt", tag)
             git(self.johan, "tag", "-a", "-m", tag, tag)
+        self.backchannel_base = self.commit(self.backchannel, "b.txt", "base")
+        git(self.backchannel, "tag", "v8.37.3-2-bc26")
 
     def report(self, **options):
         self.setup_johan(*options.pop("johan_tags", ()))
-        urls = {"signal": str(self.signal), "molly": str(self.molly), "johanw666": str(self.johan)}
+        urls = {"signal": str(self.signal), "molly": str(self.molly),
+                "johanw666": str(self.johan), "backchannel": str(self.backchannel)}
         report = status.collect(self.registry(), self.app, "main", self.dir / "cache", urls=urls, **options)
         return {source["id"]: source for source in report["sources"]}, report
 
@@ -178,7 +189,8 @@ class UpstreamStatusTest(unittest.TestCase):
         git(self.johan, "tag", "-f", "v8.38.2.0-JW")
         self.assertTrue(status.collect(self.registry(), self.app, "main", self.dir / "cache",
                                        urls={"signal": str(self.signal), "molly": str(self.molly),
-                                             "johanw666": str(self.johan)})["sources"][2]["reviewed"]["pinned_tag_moved"])
+                                             "johanw666": str(self.johan),
+                                             "backchannel": str(self.backchannel)})["sources"][2]["reviewed"]["pinned_tag_moved"])
 
     def test_missing_expected_commit_option_is_noted_and_nothing_is_written_to_the_app(self):
         first = self.commit(self.signal, "s.txt", "one")
@@ -205,11 +217,12 @@ class UpstreamStatusTest(unittest.TestCase):
         result = subprocess.run(
             ["python3", str(ROOT / "tools/upstreams/status.py"), "--root", str(self.registry()), "--app", str(self.app),
              "--revision", "main", "--cache", str(self.dir / "cache"), "--json",
-             "--url", f"signal={self.signal}", "--url", f"molly={self.molly}", "--url", f"johanw666={self.johan}"],
+             "--url", f"signal={self.signal}", "--url", f"molly={self.molly}",
+             "--url", f"johanw666={self.johan}", "--url", f"backchannel={self.backchannel}"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=ENV)
         self.assertEqual(result.returncode, 1, result.stderr)  # Molly has no merge in this fixture
         data = json.loads(result.stdout)
-        self.assertEqual([source["id"] for source in data["sources"]], ["signal", "molly", "johanw666"])
+        self.assertEqual([source["id"] for source in data["sources"]], ["signal", "molly", "johanw666", "backchannel"])
         self.assertEqual(data["sources"][0]["waiting"], 0)
         self.assertIn("error", data["sources"][1])
 

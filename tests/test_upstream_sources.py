@@ -21,11 +21,13 @@ class UpstreamSourcesTest(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.upstreams = self.root / "upstreams"
         (self.upstreams / "johanw666").mkdir(parents=True)
+        (self.upstreams / "backchannel").mkdir(parents=True)
         self.sources = registry.read_json(ROOT / "upstreams/sources.json")
         self.provenance = self.root / self.source("signal-foss")["provenance"]
         self.provenance.parent.mkdir(parents=True)
         self.provenance.write_text("{}\n", encoding="utf-8")
         self.ledger = registry.read_json(ROOT / "upstreams/johanw666/review.json")
+        self.backchannel_ledger = registry.read_json(ROOT / "upstreams/backchannel/review.json")
         self.ledger["features"] = [{
             "id": "example-feature",
             "title": "Example selected feature",
@@ -53,17 +55,19 @@ class UpstreamSourcesTest(unittest.TestCase):
     def write(self):
         (self.upstreams / "sources.json").write_text(json.dumps(self.sources), encoding="utf-8")
         (self.upstreams / "johanw666/review.json").write_text(json.dumps(self.ledger), encoding="utf-8")
+        (self.upstreams / "backchannel/review.json").write_text(json.dumps(self.backchannel_ledger), encoding="utf-8")
 
     def validate(self):
         self.write()
         return registry.validate(self.root)
 
     def test_checked_in_routes_preserve_source_identity_and_historical_pins(self):
-        self.assertEqual(registry.validate(ROOT), (4, 1))
+        self.assertEqual(registry.validate(ROOT), (5, 2))
         self.assertEqual({source["id"]: source["route"] for source in self.sources["sources"]}, {
             "signal": "upstream-merge",
             "molly": "upstream-merge",
             "johanw666": "selective-feature",
+            "backchannel": "selective-feature",
             "signal-foss": "historical-only",
         })
         self.assertEqual(self.source("johanw666")["discovery_ref"], "refs/tags/*-JW")
@@ -107,7 +111,7 @@ class UpstreamSourcesTest(unittest.TestCase):
     def test_validation_needs_no_network_or_git_process(self):
         with mock.patch("socket.create_connection", side_effect=AssertionError("network access")), \
                 mock.patch("subprocess.Popen", side_effect=AssertionError("external process")):
-            self.assertEqual(self.validate(), (4, 1))
+            self.assertEqual(self.validate(), (5, 2))
 
     def test_duplicate_json_keys_are_rejected(self):
         self.write()
@@ -205,7 +209,7 @@ class UpstreamSourcesTest(unittest.TestCase):
             self.validate()
         git("-c", "tag.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "tag", "-a", "archive/patch-forest", "-m", "Historical provenance fixture")
-        self.assertEqual(self.validate(), (4, 1))
+        self.assertEqual(self.validate(), (5, 2))
 
     def test_historical_source_cannot_become_a_feature_import(self):
         historical = self.source("signal-foss")
@@ -257,7 +261,7 @@ class UpstreamSourcesTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 source["discovery_ref"] = pattern
                 source["snapshot"]["ref"] = ref
-                self.assertEqual(self.validate(), (4, 1))
+                self.assertEqual(self.validate(), (5, 2))
 
     def test_selective_discovery_rejects_invalid_ref_patterns(self):
         source = self.source("johanw666")
@@ -272,14 +276,14 @@ class UpstreamSourcesTest(unittest.TestCase):
         for cased in ("Johanw666/Signal-Android", "johanw666/signal-android", "JOHANW666/SIGNAL-ANDROID"):
             with self.subTest(repository=cased, accepted=True):
                 self.source("johanw666")["repository"] = cased
-                self.assertEqual(self.validate(), (4, 1))
+                self.assertEqual(self.validate(), (5, 2))
                 self.source("johanw666")["repository"] = "johanw666/Signal-Android"
         for cased in ("SignalApp/signal-android", "MOLLYIM/Mollyim-Android"):
             with self.subTest(repository=cased, merge=True):
                 source = self.source("signal" if cased.lower().startswith("signal") else "molly")
                 original = source["repository"]
                 source["repository"] = cased
-                self.assertEqual(self.validate(), (4, 1))
+                self.assertEqual(self.validate(), (5, 2))
                 source["repository"] = original
         for cased in ("SIGNALAPP/Signal-android", "signalapp/signal-android"):
             with self.subTest(repository=cased, duplicate=True):
@@ -317,9 +321,9 @@ class UpstreamSourcesTest(unittest.TestCase):
             self.validate()
 
     def test_selected_review_does_not_require_an_integration(self):
-        self.assertEqual(self.validate(), (4, 1))
+        self.assertEqual(self.validate(), (5, 2))
         self.ledger["features"][0]["application"]["pr"] = "https://github.com/0cwa/collieim-android/pull/123"
-        self.assertEqual(self.validate(), (4, 1))
+        self.assertEqual(self.validate(), (5, 2))
 
     def test_history_is_separate_from_latest_proposal_and_attribution(self):
         feature = self.ledger["features"][0]
@@ -327,7 +331,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         feature["integration_history"] = [history]
         feature["application"] = {"layer": "replacement-feature", "pr": "https://github.com/0cwa/collieim-android/pull/456"}
         feature["integration"] = "inspired"
-        self.assertEqual(self.validate(), (4, 1))
+        self.assertEqual(self.validate(), (5, 2))
         self.assertEqual(history["layer"], "example-feature")
         self.assertEqual(history["integration"], "adapted")
 
@@ -340,7 +344,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         self.ledger["reviewed_head"] = "f" * 40
         self.ledger["reviewed_date"] = "2026-11-22"
         feature["upstream_commits"] = ["e" * 40]
-        self.assertEqual(self.validate(), (4, 1))
+        self.assertEqual(self.validate(), (5, 2))
         self.assertEqual(history["source_head"], old_source)
 
     def test_later_review_decisions_can_retain_historical_integrations(self):
@@ -350,7 +354,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         for status in ("deferred", "rejected", "already-present"):
             with self.subTest(status=status):
                 feature["status"] = status
-                self.assertEqual(self.validate(), (4, 1))
+                self.assertEqual(self.validate(), (5, 2))
 
     def test_legacy_adoption_and_global_app_commit_are_rejected(self):
         feature = self.ledger["features"][0]
@@ -378,7 +382,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         for target in ("main", "trailblazer-beta", "release/next"):
             with self.subTest(valid=target):
                 record["target_branch"] = target
-                self.assertEqual(self.validate(), (4, 1))
+                self.assertEqual(self.validate(), (5, 2))
         for target in ("", None, "refs/heads/main", "refs/tags/v8.36.0", "*",
                        "main beta", "../main", "HEAD", "@", "-main", "a" * 40, "A" * 40):
             with self.subTest(invalid=target):
@@ -390,7 +394,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         feature = self.ledger["features"][0]
         feature["integration_history"] = [self.integration_record(), self.integration_record("trailblazer-beta", 456)]
         feature["integration_history"][1]["merge_commit"] = "c" * 40
-        self.assertEqual(self.validate(), (4, 1))
+        self.assertEqual(self.validate(), (5, 2))
         feature["integration_history"][0]["currently_included"] = True
         with self.assertRaisesRegex(registry.RegistryError, "unknown fields"):
             self.validate()
@@ -425,7 +429,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         feature["integration_history"] = [history]
         for integration in ("direct", "adapted", "inspired"):
             feature["integration"] = history["integration"] = integration
-            self.assertEqual(self.validate(), (4, 1))
+            self.assertEqual(self.validate(), (5, 2))
         for record in (feature, history):
             with self.subTest(record=record):
                 record["integration"] = "imported"

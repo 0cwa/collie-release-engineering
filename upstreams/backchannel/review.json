@@ -1,0 +1,8 @@
+{
+  "schema": 2,
+  "source": "backchannel",
+  "reviewed_head": "7c52762d737c10d71fb7fa950df5534a455c08de",
+  "reviewed_date": "2026-12-09",
+  "scope": "Initial registration at v8.37.3-2-bc26 (Molly v8.37.3-2 / Signal v8.37.3); no features reviewed or selected yet.",
+  "features": []
+}

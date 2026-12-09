@@ -42,6 +42,22 @@
         }
       },
       "ledger": "johanw666/review.json"
+    },
+    {
+      "id": "backchannel",
+      "repository": "mikesimone/backchannel-android",
+      "route": "selective-feature",
+      "discovery_ref": "refs/tags/v*",
+      "snapshot": {
+        "ref": "refs/tags/v8.37.3-2-bc26",
+        "commit": "7c52762d737c10d71fb7fa950df5534a455c08de",
+        "ref_origin": "upstream",
+        "signal_base": {
+          "ref": "refs/tags/v8.37.3",
+          "commit": "2dd57038758b7630c028dcfd5eaf4e27acc0b11a"
+        }
+      },
+      "ledger": "backchannel/review.json"
     }
   ]
 }
