@@ -541,7 +541,7 @@ diff --git a/pc/peer_connection.cc b/pc/peer_connection.cc
 index f221392..cb88f36 100644
 --- a/pc/peer_connection.cc
 +++ b/pc/peer_connection.cc
-@@ -2390,6 +2390,15 @@ PeerConnection::InitializePortAllocator_n(
+@@ -2390,6 +2390,16 @@ PeerConnection::InitializePortAllocator_n(
      RTC_LOG(LS_INFO) << "TCP candidates are disabled.";
    }
  
@@ -551,7 +551,8 @@ index f221392..cb88f36 100644
 +                            PORTALLOCATOR_DISABLE_STUN |
 +                            PORTALLOCATOR_DISABLE_ADAPTER_ENUMERATION |
 +                            PORTALLOCATOR_DISABLE_DEFAULT_LOCAL_CANDIDATE;
-+    RTC_LOG(LS_INFO) << "UDP candidates, relay over UDP, and STUN are disabled.";
++    port_allocator_->set_allow_tcp_listen(false);
++    RTC_LOG(LS_INFO) << "UDP candidates, relay over UDP, STUN, and passive TCP listeners are disabled.";
 +  }
 +
    if (configuration.candidate_network_policy ==

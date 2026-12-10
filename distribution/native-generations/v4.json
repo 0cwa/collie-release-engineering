@@ -45,8 +45,8 @@
       "sha256": "e472324a89b23ab47caf58f23684ea95eb44a7ad1bfa699d9eb1200b1a7dde1e"
     },
     "native-inputs/v4/maven/im/collie/native/ringrtc-android/2.77.0-collie.1/ringrtc-android-2.77.0-collie.1.aar": {
-      "bytes": 94766341,
-      "sha256": "e362d1d6f00234608af70dc83a494358abd677fe897642a2344d5db0eb5335ab"
+      "bytes": 94760338,
+      "sha256": "7565e1e0dae2e6eebd1ae954d3cc2ac54ccbe2de4cfb0ba29959a6c7d3844afd"
     },
     "native-inputs/v4/maven/im/collie/native/ringrtc-android/2.77.0-collie.1/ringrtc-android-2.77.0-collie.1.pom": {
       "bytes": 1575,

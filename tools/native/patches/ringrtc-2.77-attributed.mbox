@@ -1,7 +1,7 @@
-From 034ec6e4abc36ed00912ef5b5ede452d2473c56f Mon Sep 17 00:00:00 2001
+From 54aa7af115c154dda4279bbf740a2ffea6383de7 Mon Sep 17 00:00:00 2001
 From: 0cwa <0@none.org>
 Date: Fri, 6 Nov 2026 08:06:20 +0100
-Subject: [PATCH 1/2] Port Molly proxy support to RingRTC 2.77
+Subject: [PATCH 1/3] Port Molly proxy support to RingRTC 2.77
 
 ---
  .../api/org/signal/ringrtc/CallManager.java   | 10 ++-
@@ -805,10 +805,10 @@ index 71cdd1a..db915d4 100644
 2.56.1
 
 
-From 8bd09aa43aec7a943fb762a97338c98f01dbddbb Mon Sep 17 00:00:00 2001
+From 70c7486640961289f8bba5264dfc3790900f9681 Mon Sep 17 00:00:00 2001
 From: 0cwa <0@none.org>
 Date: Fri, 6 Nov 2026 08:08:01 +0100
-Subject: [PATCH 2/2] Keep call proxy credentials in the correct fields
+Subject: [PATCH 2/3] Keep call proxy credentials in the correct fields
 
 ---
  src/rust/src/webrtc/peer_connection_factory.rs | 14 +++++++++++++-
@@ -847,6 +847,85 @@ index 054ef2f..9595605 100644
  /// Describes an audio input or output device.
  #[derive(Clone, PartialEq, Eq)]
  pub struct AudioDevice {
+-- 
+2.56.1
+
+
+From 42807b0802c2fc0eb3f049f393bbffa19a5aee46 Mon Sep 17 00:00:00 2001
+From: 0cwa <0@none.org>
+Date: Thu, 10 Dec 2026 15:19:57 +0100
+Subject: [PATCH 3/3] Redact proxy host and credentials from ProxyInfo Debug
+ output
+
+---
+ .../src/webrtc/peer_connection_factory.rs     | 40 ++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 2 deletions(-)
+
+diff --git a/src/rust/src/webrtc/peer_connection_factory.rs b/src/rust/src/webrtc/peer_connection_factory.rs
+index 9595605..2a24d10 100644
+--- a/src/rust/src/webrtc/peer_connection_factory.rs
++++ b/src/rust/src/webrtc/peer_connection_factory.rs
+@@ -178,7 +178,7 @@ pub struct RffiProxyInfo {
+     pub port: u16,
+ }
+ 
+-#[derive(Clone, Debug)]
++#[derive(Clone)]
+ pub struct ProxyInfo {
+     proxy_type: RffiProxyType,
+     hostname: CString,
+@@ -187,6 +187,18 @@ pub struct ProxyInfo {
+     port: u16,
+ }
+ 
++impl std::fmt::Debug for ProxyInfo {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("ProxyInfo")
++            .field("proxy_type", &self.proxy_type)
++            .field("hostname", &"<redacted>")
++            .field("username", &"<redacted>")
++            .field("password", &"<redacted>")
++            .field("port", &self.port)
++            .finish()
++    }
++}
++
+ impl ProxyInfo {
+     pub fn new(
+         proxy_type: RffiProxyType,
+@@ -227,7 +239,31 @@ impl ProxyInfo {
+ 
+ #[cfg(test)]
+ mod proxy_info_tests {
+-    use super::{ProxyInfo, RffiProxyType};
++    use super::{IceServers, ProxyInfo, RffiProxyType};
++    use crate::core::endpoint::IceConfig;
++
++    #[test]
++    fn proxy_info_debug_redacts_host_and_credentials() {
++        let info = ProxyInfo::new(
++            RffiProxyType::Socks5,
++            "secret-proxy.example",
++            "secret-user",
++            "secret-pass",
++            1080,
++        );
++        let ice_config = IceConfig {
++            hide_ip: true,
++            ice_servers: IceServers::default(),
++            proxy_info: Some(info.clone()),
++        };
++        for rendered in [format!("{info:?}"), format!("{ice_config:?}")] {
++            assert!(!rendered.contains("secret-proxy.example"), "{rendered}");
++            assert!(!rendered.contains("secret-user"), "{rendered}");
++            assert!(!rendered.contains("secret-pass"), "{rendered}");
++            assert!(rendered.contains("Socks5"), "{rendered}");
++            assert!(rendered.contains("<redacted>"), "{rendered}");
++        }
++    }
+ 
+     #[test]
+     fn keeps_username_and_password_in_their_correct_fields() {
 -- 
 2.56.1
 
