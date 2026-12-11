@@ -19,7 +19,7 @@
     },
     {
       "path": "native-generations/v4.json",
-      "sha256": "c8afe6dfbe5e70c88dd32e55a8ac6b3e2cc364ba65ae2ac4fd64b228c476ef43",
+      "sha256": "b2c32f5f3115835cc9ab513b2b6f0f6ac9213b84b3a056fe6622758ed1a2e1fd",
       "baseline": [
         "native-inputs/v3/maven/im/collie/native/libsignal-android/0.108.0-collie.1/libsignal-android-0.108.0-collie.1.aar",
         "native-inputs/v3/maven/im/collie/native/libsignal-android/0.108.0-collie.1/libsignal-android-0.108.0-collie.1.pom",
