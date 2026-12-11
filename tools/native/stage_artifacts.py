@@ -60,8 +60,14 @@ def load_lock(path):
     require(isinstance(libsignal_output, str) and
             re.fullmatch(re.escape(libsignal_version) + r'-collie\.[1-9][0-9]*', libsignal_output),
             'Libsignal output version must match the input version and a positive Collie revision')
-    expected_paths = [f'patches/libsignal-{libsignal_version}-attributed.mbox', 'patches/ringrtc-2.74-attributed.mbox', 'patches/webrtc-8037b-molly-proxy-UNTESTED.patch', 'patches/webrtc-unknown-proxy-fix.patch', 'patches/webrtc-socks-ipv6-fix.patch']
-    require([item.get('path') for item in patches] == expected_paths, 'Unexpected source patch set or order')
+    ringrtc_module = next(module for module in modules if module['name'] == 'ringrtc-android')
+    ringrtc_minor = '.'.join(str(ringrtc_module.get('input_version', '')).split('.')[:2])
+    patch_paths = [item.get('path') for item in patches]
+    require(len(patch_paths) == 5, 'Unexpected source patch set or order')
+    require(patch_paths[0] == f'patches/libsignal-{libsignal_version}-attributed.mbox', 'Unexpected source patch set or order')
+    require(patch_paths[1] in (f'patches/ringrtc-{ringrtc_minor}-attributed.mbox', 'patches/ringrtc-2.74-attributed.mbox'), 'Unexpected source patch set or order')
+    require(isinstance(patch_paths[2], str) and re.fullmatch(r'patches/webrtc-8037[a-z]-molly-proxy-UNTESTED\.patch', patch_paths[2]) is not None, 'Unexpected source patch set or order')
+    require(patch_paths[3:] == ['patches/webrtc-unknown-proxy-fix.patch', 'patches/webrtc-socks-ipv6-fix.patch'], 'Unexpected source patch set or order')
     for item in patches:
         require(re.fullmatch(r'[0-9a-f]{64}', item.get('sha256', '')) is not None, 'Invalid source patch hash')
         require(digest(safe_file(path.parent, path.parent / item['path'])) == item['sha256'], 'Source patch hash mismatch')

@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "kind": "collie-pages-native-generation",
+  "origin": "https://repo.collie.im/",
+  "generation": 4,
+  "files": {
+    "native-inputs/v3/maven/im/collie/native/libsignal-android/0.108.0-collie.1/libsignal-android-0.108.0-collie.1.aar": {
+      "bytes": 218270247,
+      "sha256": "3d6c982d08e477babfb07222db6f1a25f6f674ecaffa97046610bb020c97a25c"
+    },
+    "native-inputs/v3/maven/im/collie/native/libsignal-android/0.108.0-collie.1/libsignal-android-0.108.0-collie.1.pom": {
+      "bytes": 1721,
+      "sha256": "e4dd4557371b1f329947e9cc41de6fea6511b30dcd6adc0bc4c8e287bbd1cb44"
+    },
+    "native-inputs/v3/maven/im/collie/native/libsignal-client/0.108.0-collie.1/libsignal-client-0.108.0-collie.1.jar": {
+      "bytes": 1032380,
+      "sha256": "8a5dd2b19863e107c0829ab4166c9244c48de35d486e4c755e8ac0bf75573a12"
+    },
+    "native-inputs/v3/maven/im/collie/native/libsignal-client/0.108.0-collie.1/libsignal-client-0.108.0-collie.1.pom": {
+      "bytes": 1696,
+      "sha256": "ff0a79101d485e8423a172cbbb2c91d9734a2f7b661135e45ab2cc4e79bdb9ce"
+    },
+    "native-inputs/v3/maven/im/collie/native/ringrtc-android/2.75.0-collie.1/ringrtc-android-2.75.0-collie.1.aar": {
+      "bytes": 94737766,
+      "sha256": "005cff2fb86d4392e82410e88510556ac7b8d282dc5b7cd31b28e479d92c1a05"
+    },
+    "native-inputs/v3/maven/im/collie/native/ringrtc-android/2.75.0-collie.1/ringrtc-android-2.75.0-collie.1.pom": {
+      "bytes": 1575,
+      "sha256": "b103d15da1b9efc0e32fe43f85b78fc2c4e5dc4e743e31fdae61502362bb2002"
+    },
+    "native-inputs/v4/maven/im/collie/native/libsignal-android/0.109.2-collie.1/libsignal-android-0.109.2-collie.1.aar": {
+      "bytes": 231610367,
+      "sha256": "73b4d9d1935e3e81c576ca9582bc67b787f56e4f4392475d224d4960de401618"
+    },
+    "native-inputs/v4/maven/im/collie/native/libsignal-android/0.109.2-collie.1/libsignal-android-0.109.2-collie.1.pom": {
+      "bytes": 2068,
+      "sha256": "66226936388891c350901b31a655640195c9709b5c892a54fb0af685845639e5"
+    },
+    "native-inputs/v4/maven/im/collie/native/libsignal-client/0.109.2-collie.1/libsignal-client-0.109.2-collie.1.jar": {
+      "bytes": 1229481,
+      "sha256": "82efa90ababe9343588fe9a4ce62eccabc8530b7805a9edea3e955cea13c2545"
+    },
+    "native-inputs/v4/maven/im/collie/native/libsignal-client/0.109.2-collie.1/libsignal-client-0.109.2-collie.1.pom": {
+      "bytes": 1835,
+      "sha256": "a8aba5a7e4d3582d3e798d4849864f938a3ac514deda69be3c26fdda6aa26853"
+    },
+    "native-inputs/v4/maven/im/collie/native/ringrtc-android/2.77.0-collie.1/ringrtc-android-2.77.0-collie.1.aar": {
+      "bytes": 94760338,
+      "sha256": "7565e1e0dae2e6eebd1ae954d3cc2ac54ccbe2de4cfb0ba29959a6c7d3844afd"
+    },
+    "native-inputs/v4/maven/im/collie/native/ringrtc-android/2.77.0-collie.1/ringrtc-android-2.77.0-collie.1.pom": {
+      "bytes": 1575,
+      "sha256": "7ece9f9cecb295bfc58c964656cef3fb2b534a6e62b028824356f25bba440066"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "kind": "collie-libsignal-source-candidate",
+  "status": "SOURCE_ONLY",
+  "release_allowed": false,
+  "base_lock_sha256": "557e20c3f8c1d6290af3007bb8eba5469e5a77f569b8efc7dc2edc1e68ba7856",
+  "source_commit": "b248c7c0fff748b3a105cdd224e9205144996b6c",
+  "prepared_tree": "f2966a02d5f4d86a0ffdec3b64231d4e51a7d940",
+  "input_version": "0.108.8",
+  "output_version": "0.108.8-collie.1",
+  "patch": {
+    "path": "patches/libsignal-0.108.8-attributed.mbox",
+    "sha256": "56db63aafe770da39e249fcce6f9bac47cdffafa3734dab980ac85e0715e555e"
+  }
+}

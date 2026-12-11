@@ -16,6 +16,18 @@
         "native-inputs/v2/maven/im/collie/native/libsignal-client/0.107.0-collie.1/libsignal-client-0.107.0-collie.1.jar",
         "native-inputs/v2/maven/im/collie/native/libsignal-client/0.107.0-collie.1/libsignal-client-0.107.0-collie.1.pom"
       ]
+    },
+    {
+      "path": "native-generations/v4.json",
+      "sha256": "b2c32f5f3115835cc9ab513b2b6f0f6ac9213b84b3a056fe6622758ed1a2e1fd",
+      "baseline": [
+        "native-inputs/v3/maven/im/collie/native/libsignal-android/0.108.0-collie.1/libsignal-android-0.108.0-collie.1.aar",
+        "native-inputs/v3/maven/im/collie/native/libsignal-android/0.108.0-collie.1/libsignal-android-0.108.0-collie.1.pom",
+        "native-inputs/v3/maven/im/collie/native/libsignal-client/0.108.0-collie.1/libsignal-client-0.108.0-collie.1.jar",
+        "native-inputs/v3/maven/im/collie/native/libsignal-client/0.108.0-collie.1/libsignal-client-0.108.0-collie.1.pom",
+        "native-inputs/v3/maven/im/collie/native/ringrtc-android/2.75.0-collie.1/ringrtc-android-2.75.0-collie.1.aar",
+        "native-inputs/v3/maven/im/collie/native/ringrtc-android/2.75.0-collie.1/ringrtc-android-2.75.0-collie.1.pom"
+      ]
     }
   ]
 }
