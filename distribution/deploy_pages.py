@@ -501,15 +501,15 @@ class DeploymentGuard:
             latest = self._latest_status(self.api.deployment_guard_statuses(deployment_id))
             state = latest.get("state") if latest else None
             log = latest.get("log_url") if latest else None
+            if (state in ("success", "failure") and record.get("sha") == guard.get("sha") and
+                    isinstance(log, str) and re.fullmatch(re.escape(previous_jobs) + r"[1-9][0-9]*", log) and
+                    latest.get("environment_url") == "https://repo.collie.im/"):
+                return deployment_id
             if state in ("error", "failure", "inactive"):
                 continue
             if (state in GUARD_ACTIVE_STATES and record.get("sha") == self.build_version and
                     isinstance(log, str) and re.fullmatch(re.escape(own_jobs) + r"[1-9][0-9]*", log)):
                 continue
-            if (state == "success" and record.get("sha") == guard.get("sha") and
-                    isinstance(log, str) and re.fullmatch(re.escape(previous_jobs) + r"[1-9][0-9]*", log) and
-                    latest.get("environment_url") == "https://repo.collie.im/"):
-                return deployment_id
             break
         raise PagesApiError("The latest Pages environment deployment differs from the approved predecessor")
 
