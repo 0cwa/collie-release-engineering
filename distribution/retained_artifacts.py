@@ -29,7 +29,7 @@ STABLE_ROUTE = 'fdroid/repo/'
 BETA_ROUTE = 'fdroid/beta/repo/'
 # Per channel, old APK URLs kept next to the indexed ones. A client holding the cached index of the
 # previous release can still download it; older versions stay on the GitHub release pages.
-RETAINED_PREVIOUS_APKS = 1
+RETAINED_PREVIOUS_APKS = 0
 ARCHIVE_INDEX_FILES = frozenset({'entry.jar', 'entry.json', 'index-v1.jar', 'index-v1.json',
                                  'index-v2.json', 'index.jar', 'index.xml'})
 
