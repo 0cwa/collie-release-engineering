@@ -362,14 +362,14 @@ class RetainedArtifactsTests(unittest.TestCase):
         previous = self.load()
         current = self.candidate()
         result = retention.retain(self.site, previous)
-        self.assertEqual((self.site / self.old_apk).read_bytes(), self.blobs[self.old_apk])
+        self.assertFalse((self.site / self.old_apk).exists())
         self.assertEqual((self.site / OLD_NATIVE).read_bytes(), self.blobs[OLD_NATIVE])
         self.assertEqual((self.site / 'fdroid/repo/index-v2.json').read_bytes(), current['fdroid/repo/index-v2.json'])
         versions = retention.binary_repo.release_tuples(json.loads(current['fdroid/repo/index-v2.json']))
         self.assertEqual({row[0] for row in versions}, {102})
         self.assertEqual((self.site / 'index.html').read_bytes(), b'new landing')
         self.assertFalse((self.site / 'assets/old.css').exists())
-        self.assertEqual(result[self.old_apk], records(self.blobs)[self.old_apk])
+        self.assertNotIn(self.old_apk, result)
 
     def test_already_retained_apk_survives_a_second_update_without_entering_indexes(self):
         self.blobs['fdroid/repo/im.collie.app_100.apk'] = b'previously retained APK'
@@ -387,13 +387,13 @@ class RetainedArtifactsTests(unittest.TestCase):
         current = repository(channels.STABLE, 103, '8.35.3', b'latest APK')
         write_files(final, current)
         retention.retain(final, second)
-        # The indexed APK and the newest previous one stay; 100 and 101 are retired in turn.
+        # Only the indexed APK stays; previous unindexed APKs are pruned.
         self.assertEqual({p.name for p in (final / 'fdroid/repo').glob('*.apk')},
-            {'im.collie.app_102.apk', 'im.collie.app_103.apk'})
+            {'im.collie.app_103.apk'})
         self.assertEqual((final / 'fdroid/repo/index-v2.json').read_bytes(), current['fdroid/repo/index-v2.json'])
 
     def test_apk_policy_keeps_the_indexed_apks_and_one_previous_per_channel(self):
-        self.assertEqual(retention.RETAINED_PREVIOUS_APKS, 1)
+        self.assertEqual(retention.RETAINED_PREVIOUS_APKS, 0)
         stable = {f'fdroid/repo/im.collie.app_{code}.apk': b'stable %d' % code for code in (98, 99, 100)}
         beta = {f'fdroid/beta/repo/im.collie.app.trailblazer_{code}.apk': b'beta %d' % code for code in (201, 202, 203)}
         self.blobs.update(stable)
@@ -403,13 +403,11 @@ class RetainedArtifactsTests(unittest.TestCase):
         previous = self.load()
         indexed = {'fdroid/repo/im.collie.app_102.apk', 'fdroid/repo/im.collie.app.trailblazer_205.apk'}
         names = lambda found: {name for name in found if name.endswith('.apk')}
-        self.assertEqual(names(previous.retained_files(indexed)),
-                         {'fdroid/repo/im.collie.app_101.apk', 'fdroid/repo/im.collie.app.trailblazer_204.apk'})
-        # Two indexed Stable APKs (FEEDS_KEEP_RELEASES=2) do not count against the previous allowance.
+        self.assertEqual(names(previous.retained_files(indexed)), set())
+        # Two indexed Stable APKs (FEEDS_KEEP_RELEASES=2) keep both indexed APKs.
         both = indexed | {'fdroid/repo/im.collie.app_101.apk'}
         self.assertEqual(names(previous.retained_files(both)),
-                         {'fdroid/repo/im.collie.app_100.apk', 'fdroid/repo/im.collie.app_101.apk',
-                          'fdroid/repo/im.collie.app.trailblazer_204.apk'})
+                         {'fdroid/repo/im.collie.app_101.apk'})
 
     def test_native_files_stay_only_while_a_current_release_plan_names_them(self):
         other = 'native-inputs/v2/maven/org/signal/libsignal-client/3.0/libsignal-client-3.0.jar'
@@ -424,7 +422,7 @@ class RetainedArtifactsTests(unittest.TestCase):
         result = retention.retain(self.site, previous, native_keep={NEW_NATIVE})
         self.assertEqual(native(result), {NEW_NATIVE})
         self.assertFalse((self.site / OLD_NATIVE).exists())
-        self.assertTrue((self.site / self.old_apk).exists())
+        self.assertFalse((self.site / self.old_apk).exists())
 
     def test_after_migration_canonical_diffs_and_artwork_survive_consecutive_updates(self):
         generation = '_generations/' + 'a' * 64 + '/'
@@ -539,7 +537,7 @@ class RetainedArtifactsTests(unittest.TestCase):
             retention.retain(self.site, previous)
         new_name.unlink()
         retention.retain(self.site, previous)
-        self.assertEqual(new_name.read_bytes(), b'Beta APK')
+        self.assertFalse(new_name.exists())
         self.assertFalse((self.site / 'fdroid/beta').exists())
 
     def test_capture_baseline_keeps_exact_verified_snapshot_without_another_capture(self):
@@ -611,12 +609,12 @@ class RetainedArtifactsTests(unittest.TestCase):
         self.run_feed(raw)
         state = json.loads((self.site / 'feed-state.json').read_bytes())
         self.assertEqual(state['apks'], ['im.collie.app.trailblazer_201.apk', 'im.collie.app_102.apk'])
-        self.assertEqual(state['retained_apks'], ['im.collie.app_101.apk'])
+        self.assertEqual(state['retained_apks'], [])
         # The old native file is no longer named by a current release plan: it is retired.
         self.assertEqual(state['native_files'], 1)
         self.assertEqual(state['beta'], {'version_name': '8.40.0', 'version_code': 201})
         manifest = feed._inventory_files((self.site / feed.SITE_INVENTORY).read_bytes())
-        self.assertIn(self.old_apk, manifest)
+        self.assertNotIn(self.old_apk, manifest)
         self.assertIn('fdroid/repo/im.collie.app.trailblazer_201.apk', manifest)
         self.assertFalse(any(name.startswith('fdroid/beta/') for name in manifest))
         self.assertNotIn(OLD_NATIVE, manifest)
