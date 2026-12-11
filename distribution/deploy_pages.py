@@ -441,16 +441,17 @@ class DeploymentGuard:
                 continue
             statuses = self.api.deployment_guard_statuses(deployment_id)
             latest = self._latest_status(statuses)
-            if not latest or latest.get("state") != "inactive":
+            if not latest or latest.get("state") not in ("inactive", "failure"):
                 continue
             log = latest.get("log_url")
             if not isinstance(log, str) or not re.fullmatch(job_url + r"[1-9][0-9]*", log):
                 continue
             started = any(status.get("state") == "in_progress" and status.get("log_url") == log
                           and status["created_at"] <= created for status in statuses)
-            succeeded = any(status.get("state") == "success" and status.get("log_url") == log
+            succeeded = any(status.get("state") in ("success", "failure") and status.get("log_url") == log
                             and status.get("environment_url") == "https://repo.collie.im/"
-                            and created <= terminal["created_at"] <= status["created_at"] < latest["created_at"]
+                            and created <= terminal["created_at"] <= status["created_at"]
+                            and (latest.get("state") == "failure" or status["created_at"] < latest["created_at"])
                             for status in statuses)
             if started and succeeded:
                 matches.add(deployment_id)
