@@ -14,7 +14,7 @@ SPEC.loader.exec_module(status)
 ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
-PINNED = "edb0a3fcc89271d92e76b32597ab5942385ca892"
+PINNED = "3cddeea9ac4b282a3a51fd720e3b25ca1f704d18"
 BACKCHANNEL_PINNED = "7c52762d737c10d71fb7fa950df5534a455c08de"
 
 
@@ -91,7 +91,7 @@ class UpstreamStatusTest(unittest.TestCase):
         if hasattr(self, "johan_base"):
             return
         self.johan_base = self.commit(self.johan, "j.txt", "base")
-        git(self.johan, "tag", "v8.38.2.0-JW")
+        git(self.johan, "tag", "v8.39.1.1-JW")
         for tag in tags:
             self.commit(self.johan, "j.txt", tag)
             git(self.johan, "tag", "-a", "-m", tag, tag)
@@ -178,15 +178,15 @@ class UpstreamStatusTest(unittest.TestCase):
         self.assertIn("no Layer: upgrade merge", self.report()[0]["molly"]["error"])
 
     def test_johan_lists_new_tags_numerically_and_flags_a_moved_pin(self):
-        sources, report = self.report(johan_tags=("v8.38.3.0-JW", "v8.9.0.0-JW", "v8.39.0.0-JW"))
+        sources, report = self.report(johan_tags=("v8.39.2.0-JW", "v8.9.0.0-JW", "v8.40.0.0-JW"))
         johan = sources["johanw666"]
         self.assertEqual([tag["ref"] for tag in johan["new_tags"]],
-                         ["refs/tags/v8.38.3.0-JW", "refs/tags/v8.39.0.0-JW"])
+                         ["refs/tags/v8.39.2.0-JW", "refs/tags/v8.40.0.0-JW"])
         self.assertEqual(johan["action"], "manual review")
         self.assertFalse(johan["reviewed"]["pinned_tag_moved"])
         self.assertIn("manual review", status.render(report))
         self.commit(self.johan, "j.txt", "moved")
-        git(self.johan, "tag", "-f", "v8.38.2.0-JW")
+        git(self.johan, "tag", "-f", "v8.39.1.1-JW")
         self.assertTrue(status.collect(self.registry(), self.app, "main", self.dir / "cache",
                                        urls={"signal": str(self.signal), "molly": str(self.molly),
                                              "johanw666": str(self.johan),

@@ -72,12 +72,12 @@ class UpstreamSourcesTest(unittest.TestCase):
         })
         self.assertEqual(self.source("johanw666")["discovery_ref"], "refs/tags/*-JW")
         self.assertEqual(self.source("johanw666")["snapshot"], {
-            "ref": "refs/tags/v8.38.2.0-JW",
-            "commit": "edb0a3fcc89271d92e76b32597ab5942385ca892",
+            "ref": "refs/tags/v8.39.1.1-JW",
+            "commit": "3cddeea9ac4b282a3a51fd720e3b25ca1f704d18",
             "ref_origin": "upstream",
             "signal_base": {
-                "ref": "refs/tags/v8.38.2",
-                "commit": "a9e65a59fbe7780966d2d3cf15623e9d2a0c2541",
+                "ref": "refs/tags/v8.39.1",
+                "commit": "ad9eb06ab03f3b7a6e57804a0a412dbcf43a54df",
             },
         })
         self.assertEqual(self.source("signal-foss")["snapshot"], {
@@ -89,8 +89,8 @@ class UpstreamSourcesTest(unittest.TestCase):
 
     def test_checked_in_integrations_record_distinct_historical_targets(self):
         ledger = registry.read_json(ROOT / "upstreams/johanw666/review.json")
-        self.assertEqual(ledger["reviewed_head"], "edb0a3fcc89271d92e76b32597ab5942385ca892")
-        self.assertEqual(ledger["reviewed_date"], "2026-12-09")
+        self.assertEqual(ledger["reviewed_head"], "3cddeea9ac4b282a3a51fd720e3b25ca1f704d18")
+        self.assertEqual(ledger["reviewed_date"], "2026-12-12")
         features = {feature["id"]: feature for feature in ledger["features"]}
         expected = {
             "group-profile-sharing": (142, "main", "4772439eefd3b24ecc5a69441d80f291707add48", "adapted"),

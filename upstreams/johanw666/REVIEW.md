@@ -1,4 +1,17 @@
-# Johan fork review: 2026-12-09 (updated from 2026-11-14)
+# Johan fork review: 2026-12-12 (updated from 2026-11-14)
+
+## 2026-12-12 follow-up: `v8.39.1.0-JW` and `v8.39.1.1-JW`
+
+Reviewed [`v8.39.1.1-JW`](https://github.com/johanw666/Signal-Android/tree/v8.39.1.1-JW),
+commit [`3cddeea9ac4b282a3a51fd720e3b25ca1f704d18`](https://github.com/johanw666/Signal-Android/commit/3cddeea9ac4b282a3a51fd720e3b25ca1f704d18),
+and compared its custom changes with `v8.38.2.0-JW`. It is one commit on top of
+`v8.39.1.0-JW` (`b231145cf1783b384b9a4ccad8d93bead767cd58`).
+
+- No new feature families, and nothing to port. Every earlier decision stands.
+- The one functional change repairs choosing the backup folder in the fork's own Chats settings, which crashed since 8.34. Collie does not have that setting; its folder picker is in On-device backups.
+- zip4j moves from 2.11.6 to 2.12.0. Only the rejected export tools use it.
+- `GroupsV2StateProcessor.kt` has the same custom lines as before, so the defects that deferred `group-admission-policy` remain.
+- The fork is based on Signal commit [`ad9eb06ab03f3b7a6e57804a0a412dbcf43a54df`](https://github.com/signalapp/Signal-Android/commit/ad9eb06ab03f3b7a6e57804a0a412dbcf43a54df), which is titled 8.39.1 but is not the commit the `v8.39.1` tag names now (`5e6af039d6a1e7599db7b6691ede21610439f1ee`). It also contains Signal's new `ChatListRepository.kt`, so a diff against the tag shows that file as if it were custom. The registry pins the real base.
 
 ## 2026-12-09 follow-up: `v8.38.2.0-JW`
 

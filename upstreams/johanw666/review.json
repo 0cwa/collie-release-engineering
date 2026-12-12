@@ -1,9 +1,9 @@
 {
   "schema": 2,
   "source": "johanw666",
-  "reviewed_head": "edb0a3fcc89271d92e76b32597ab5942385ca892",
-  "reviewed_date": "2026-12-09",
-  "scope": "Selected fork features at v8.38.2.0-JW (re-checked against v8.36.0.0-JW); this is not an audit of every reachable commit.",
+  "reviewed_head": "3cddeea9ac4b282a3a51fd720e3b25ca1f704d18",
+  "reviewed_date": "2026-12-12",
+  "scope": "Selected fork features at v8.39.1.1-JW (re-checked against v8.38.2.0-JW); this is not an audit of every reachable commit.",
   "features": [
     {
       "id": "group-profile-sharing",
