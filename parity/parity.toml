@@ -1,0 +1,115 @@
+# What the apps' own layer catalogs cannot say about parity between them.
+# See README.md. A feature that only one app has is reported as missing from the
+# other until it is built there or listed here with a reason.
+schema = 1
+
+[clients.android]
+repository = "0cwa/collieim-android"
+checkout = "~/Dev/collieim-android"
+catalog = "tooling/layers.toml"
+paths = "tooling/features.toml"
+source = ["app/src/main/", "core/", "feature/", "lib/"]
+since = 2026-11-10
+
+[clients.desktop]
+repository = "0cwa/Collie-Desktop"
+checkout = "~/Dev/Collie-Desktop"
+catalog = "tooling/layers.toml"
+source = ["app/", "ts/"]
+since = 2026-12-01
+
+# Layers that name an area of one app rather than something a person would look
+# for in the other. They are left out of the comparison.
+[areas]
+android = [
+  "app", "backup", "backup-progress", "database", "hardening-settings",
+  "registration", "release-notes", "security", "settings", "stickers",
+  "theme-propagation", "trailblazer", "webview",
+]
+
+[[not_needed]]
+client = "desktop"
+reason = "Desktop keeps its own connection, so it has no push distributor or relay to set up"
+features = ["unifiedpush", "encrypted-push", "push-security", "relay", "setup"]
+
+[[not_needed]]
+client = "desktop"
+reason = "Touch gestures and Android system surfaces"
+features = [
+  "conversation-list-archive-gesture", "swipe-to-reply", "system-bars",
+  "usb-lock", "voice-note-recording", "voice-note-recording-focus",
+]
+
+[[not_needed]]
+client = "desktop"
+reason = "Connects to Android's pickers, share sheet or another Android app"
+features = [
+  "backup-round-sync", "external-avatar-picker", "external-chat-gallery",
+  "media-share-drafts", "share-selected-storage-media",
+]
+
+[[not_needed]]
+client = "desktop"
+reason = "Managed on the phone that owns the account"
+features = ["linked-device-alerts", "recovery-pin-guard"]
+
+[[not_needed]]
+client = "desktop"
+reason = "Fixes to Signal Android's own code"
+features = [
+  "archive-media", "attachment-backfill", "attachment-privacy",
+  "attachment-upload", "group-profile-sharing", "message-rendering",
+  "name-collisions", "poll-text-limits", "poll-voting",
+]
+
+[[not_needed]]
+client = "desktop"
+reason = "Signal Desktop has its own sticker pack creator"
+features = ["still-image-sticker-import"]
+
+[[not_needed]]
+client = "android"
+reason = "Signal Android already has this"
+features = ["bulk-chat-selection", "jump-to-date", "starred-messages"]
+
+[[not_needed]]
+client = "android"
+reason = "Android keeps call controls in its ongoing-call notification"
+features = ["background-call-controls"]
+
+# Present on both apps, with a difference a person would notice.
+[[difference]]
+client = "desktop"
+feature = "passphrase"
+note = "Linux with KDE Wallet only"
+
+[[difference]]
+client = "desktop"
+feature = "selected-message-translation"
+note = "Linux only"
+
+[[difference]]
+client = "desktop"
+feature = "reaction-notification-channel"
+note = "A sound setting in place of Android's notification channel"
+
+[[difference]]
+client = "desktop"
+feature = "signal-donation-removal"
+note = "Signal's checkout screens are unused but still in the source"
+
+# Files that must be byte-identical in both apps.
+[[shared_file]]
+about = "Rule engine cases both apps must agree on"
+android = "app/src/test/resources/collie/criteria-parity-fixtures.json"
+desktop = "ts/test-node/fixtures/criteria/criteria-parity-fixtures.json"
+
+[[shared_file]]
+about = "Rule engine explanations both apps must agree on"
+android = "app/src/test/resources/collie/criteria-parity-reasons-v1.json"
+desktop = "ts/test-node/fixtures/criteria/criteria-parity-reasons-v1.json"
+
+[[shared_file]]
+about = "Rule engine sort order both apps must agree on"
+android = "app/src/test/resources/collie/criteria-sort-parity-v1.json"
+desktop = "ts/test-node/fixtures/criteria/criteria-sort-parity-v1.json"
