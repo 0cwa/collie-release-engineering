@@ -4,6 +4,9 @@ Public construction, source verification and distribution tooling for [Collie](h
 
 See the [development cycle](docs/DEVELOPMENT-CYCLE.md) and [selected upstream sources](upstreams/README.md) for current contribution and source review workflows.
 
+The [feature parity report](parity/README.md) compares what the Android and
+Desktop apps have and links each feature to its pull requests.
+
 The [dual-release policy](docs/DUAL-RELEASE-POLICY.md) explains Stable candidate
 promotion, the separate TrailBlazer Beta product, source activation gates,
 CollieSocket compatibility, and the read-only repository protection drift report.
