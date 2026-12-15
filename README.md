@@ -11,5 +11,9 @@ The [dual-release policy](docs/DUAL-RELEASE-POLICY.md) explains Stable candidate
 promotion, the separate TrailBlazer Beta product, source activation gates,
 CollieSocket compatibility, and the read-only repository protection drift report.
 
+The [testing and verification plan](docs/TESTING-AND-VERIFICATION.md) documents
+the cross-repository testing tiers, static guardrails, local verification skills,
+and rollout checklist across all public Collie repositories.
+
 Older release tools and migration contracts are available at the
 [`retired/release-tools` tag](https://github.com/0cwa/collie-release-engineering/tree/retired/release-tools).
