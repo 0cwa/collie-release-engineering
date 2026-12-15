@@ -271,6 +271,42 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(checker.report({'repositories': {APP: self.app}}, snapshot)[0]['status'], 'UNKNOWN')
 
+    def test_policy_covers_all_nine_public_repositories_and_settings(self):
+        self.assertEqual(set(self.policy['repositories']), checker.REPOSITORIES)
+        self.assertEqual(len(checker.REPOSITORIES), 9)
+        for repo, desired in self.policy['repositories'].items():
+            with self.subTest(repository=repo):
+                self.assertIs(desired['allow_auto_merge'], True)
+                self.assertIs(desired['has_issues'], True)
+
+    def test_repo_settings_drift_and_fail_on_drift_exit_code(self):
+        desired = {'repositories': {ENGINEERING: self.policy['repositories'][ENGINEERING]}}
+        ok_state = {
+            'default_branch': 'main',
+            'allow_auto_merge': True,
+            'has_issues': True,
+            'branches': ['main'],
+            'rulesets': [x['request'] for x in self.policy['repositories'][ENGINEERING]['rulesets']],
+            'errors': [],
+        }
+        drift_state = dict(ok_state, has_issues=False)
+        unknown_state = {k: v for k, v in ok_state.items() if k != 'allow_auto_merge'}
+        with tempfile.TemporaryDirectory() as directory:
+            policy_path = Path(directory) / 'policy.json'
+            policy_path.write_text(json.dumps({'schema': 1, 'repositories': desired['repositories']}))
+            for name, state, expected_code in (
+                ('ok', ok_state, 0),
+                ('drift', drift_state, 1),
+                ('unknown', unknown_state, 1),
+            ):
+                snap_path = Path(directory) / f'{name}.json'
+                snap_path.write_text(json.dumps({'schema': 1, 'repositories': {ENGINEERING: state}}))
+                with (patch.object(checker, 'collect', side_effect=AssertionError('offline requested')),
+                      contextlib.redirect_stdout(io.StringIO())):
+                    code = checker.main(['--policy', str(policy_path), '--snapshot', str(snap_path), '--fail-on-drift'])
+                with self.subTest(case=name):
+                    self.assertEqual(code, expected_code)
+
 
 if __name__ == '__main__':
     unittest.main()
