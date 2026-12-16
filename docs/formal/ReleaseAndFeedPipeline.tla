@@ -4,110 +4,147 @@ EXTENDS FiniteSets, Naturals
 (*
  * Models Collie's dual-edition release, promotion, and F-Droid feed state machine.
  * Core safety invariants:
- *   1. No Stable release promotes without exact-commit T2 proof, independent
- *      reproducible rebuild SHA256 match, AND real signed APK upgrade test pass.
- *   2. Publishing a Stable or TrailBlazer Beta feed update never drops the other
- *      edition or the native-inputs version required by either published edition.
+ *   1. Native inputs required by a commit must be published on repo.collie.im
+ *      before T2 builds/tests that commit (DEVELOPMENT-CYCLE.md / NATIVE-STORAGE.md).
+ *   2. No Stable release promotes without exact-commit T2 proof, independent
+ *      reproducible rebuild SHA256 match, AND Stable-edition signed APK upgrade pass.
+ *   3. Stable and TrailBlazer Beta upgrade proofs are tracked separately because
+ *      each edition has its own package ID and signing key (DUAL-RELEASE-POLICY.md).
+ *   4. Publishing a Stable or TrailBlazer Beta feed rebuilds and prunes the Pages
+ *      native set to the required union of live editions without dropping the other
+ *      edition or either edition's required native generation.
  *)
 
 CONSTANTS Commits, NativeVersions
 
 VARIABLES
-    t2Green,          \* subset of Commits that passed clean main tests & build
-    stampedStable,    \* commit stamped for Stable or "none"
-    stampedBeta,      \* commit stamped for Beta or "none"
-    reproMatched,     \* subset of Commits with independent matching APK rebuild
-    upgradePassed,    \* subset of Commits passing real signed APK upgrade test
-    promotedStable,   \* subset of Commits promoted as Stable Latest
-    feedStable,       \* currently published Stable commit in F-Droid feed (or "none")
-    feedBeta,         \* currently published Beta commit in F-Droid feed (or "none")
-    commitNative,     \* function Commit -> NativeVersions required by that commit
-    publishedNatives  \* subset of NativeVersions currently live on repo.collie.im
+    t2Green,             \* subset of Commits that passed clean main tests & build
+    stampedStable,       \* commit stamped for Stable or "none"
+    stampedBeta,         \* commit stamped for Beta or "none"
+    reproMatched,        \* subset of Commits with independent matching APK rebuild
+    upgradePassedStable, \* subset of Commits passing signed Stable APK upgrade test
+    upgradePassedBeta,   \* subset of Commits passing signed Beta APK upgrade test
+    promotedStable,      \* subset of Commits promoted as Stable Latest
+    feedStable,          \* currently published Stable commit in F-Droid feed (or "none")
+    feedBeta,            \* currently published Beta commit in F-Droid feed (or "none")
+    commitNative,        \* function Commit -> NativeVersions required by that commit
+    publishedNatives     \* subset of NativeVersions currently live on repo.collie.im
 
-vars == <<t2Green, stampedStable, stampedBeta, reproMatched, upgradePassed,
-          promotedStable, feedStable, feedBeta, commitNative, publishedNatives>>
+vars == <<t2Green, stampedStable, stampedBeta, reproMatched,
+          upgradePassedStable, upgradePassedBeta, promotedStable,
+          feedStable, feedBeta, commitNative, publishedNatives>>
 
 Init ==
     /\ t2Green = {}
     /\ stampedStable = "none"
     /\ stampedBeta = "none"
     /\ reproMatched = {}
-    /\ upgradePassed = {}
+    /\ upgradePassedStable = {}
+    /\ upgradePassedBeta = {}
     /\ promotedStable = {}
     /\ feedStable = "none"
     /\ feedBeta = "none"
     /\ commitNative \in [Commits -> NativeVersions]
     /\ publishedNatives = {}
 
+PublishNative(v) ==
+    /\ v \in NativeVersions
+    /\ v \notin publishedNatives
+    /\ publishedNatives' = publishedNatives \cup {v}
+    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedStable, feedBeta, commitNative>>
+
 PassT2(c) ==
     /\ c \in Commits
     /\ c \notin t2Green
+    /\ commitNative[c] \in publishedNatives
     /\ t2Green' = t2Green \cup {c}
-    /\ UNCHANGED <<stampedStable, stampedBeta, reproMatched, upgradePassed,
-                   promotedStable, feedStable, feedBeta, commitNative, publishedNatives>>
+    /\ UNCHANGED <<stampedStable, stampedBeta, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedStable, feedBeta, commitNative, publishedNatives>>
 
 StampStable(c) ==
     /\ c \in t2Green
     /\ stampedStable' = c
-    /\ UNCHANGED <<t2Green, stampedBeta, reproMatched, upgradePassed,
-                   promotedStable, feedStable, feedBeta, commitNative, publishedNatives>>
+    /\ UNCHANGED <<t2Green, stampedBeta, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedStable, feedBeta, commitNative, publishedNatives>>
 
 StampBeta(c) ==
     /\ c \in t2Green
     /\ stampedBeta' = c
-    /\ UNCHANGED <<t2Green, stampedStable, reproMatched, upgradePassed,
-                   promotedStable, feedStable, feedBeta, commitNative, publishedNatives>>
+    /\ UNCHANGED <<t2Green, stampedStable, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedStable, feedBeta, commitNative, publishedNatives>>
 
 VerifyRepro(c) ==
     /\ c = stampedStable
     /\ c \in t2Green
     /\ reproMatched' = reproMatched \cup {c}
-    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, upgradePassed,
-                   promotedStable, feedStable, feedBeta, commitNative, publishedNatives>>
+    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedStable, feedBeta, commitNative, publishedNatives>>
 
-VerifyUpgrade(c) ==
-    /\ c \in {stampedStable, stampedBeta}
+VerifyUpgradeStable(c) ==
+    /\ c = stampedStable
     /\ c \in t2Green
-    /\ upgradePassed' = upgradePassed \cup {c}
+    /\ upgradePassedStable' = upgradePassedStable \cup {c}
     /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched,
-                   promotedStable, feedStable, feedBeta, commitNative, publishedNatives>>
+                   upgradePassedBeta, promotedStable, feedStable, feedBeta,
+                   commitNative, publishedNatives>>
+
+VerifyUpgradeBeta(c) ==
+    /\ c = stampedBeta
+    /\ c \in t2Green
+    /\ upgradePassedBeta' = upgradePassedBeta \cup {c}
+    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched,
+                   upgradePassedStable, promotedStable, feedStable, feedBeta,
+                   commitNative, publishedNatives>>
 
 PromoteStable(c) ==
     /\ c = stampedStable
     /\ c \in t2Green
     /\ c \in reproMatched
-    /\ c \in upgradePassed
+    /\ c \in upgradePassedStable
     /\ promotedStable' = promotedStable \cup {c}
-    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched, upgradePassed,
-                   feedStable, feedBeta, commitNative, publishedNatives>>
+    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, feedStable, feedBeta,
+                   commitNative, publishedNatives>>
 
 PublishStableFeed(c) ==
     /\ c \in promotedStable
     /\ feedStable' = c
-    \* Must preserve existing Beta edition's native inputs alongside Stable's.
-    /\ publishedNatives' = publishedNatives \cup {commitNative[c]}
+    \* Non-monotonic Pages rebuild & prune: retains ONLY the union required by
+    \* the new Stable feed and any currently published Beta feed.
+    /\ publishedNatives' = {commitNative[c]}
          \cup (IF feedBeta /= "none" THEN {commitNative[feedBeta]} ELSE {})
-    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched, upgradePassed,
-                   promotedStable, feedBeta, commitNative>>
+    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedBeta, commitNative>>
 
 PublishBetaFeed(c) ==
     /\ c = stampedBeta
     /\ c \in t2Green
-    /\ c \in upgradePassed
+    /\ c \in upgradePassedBeta
     /\ feedBeta' = c
-    \* Must preserve existing Stable edition's native inputs alongside Beta's.
-    /\ publishedNatives' = publishedNatives \cup {commitNative[c]}
+    \* Non-monotonic Pages rebuild & prune: retains ONLY the union required by
+    \* the new Beta feed and any currently published Stable feed.
+    /\ publishedNatives' = {commitNative[c]}
          \cup (IF feedStable /= "none" THEN {commitNative[feedStable]} ELSE {})
-    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched, upgradePassed,
-                   promotedStable, feedStable, commitNative>>
+    /\ UNCHANGED <<t2Green, stampedStable, stampedBeta, reproMatched,
+                   upgradePassedStable, upgradePassedBeta, promotedStable,
+                   feedStable, commitNative>>
 
 Next ==
+    \/ \E v \in NativeVersions: PublishNative(v)
     \/ \E c \in Commits:
          \/ PassT2(c)
          \/ StampStable(c)
          \/ StampBeta(c)
          \/ VerifyRepro(c)
-         \/ VerifyUpgrade(c)
+         \/ VerifyUpgradeStable(c)
+         \/ VerifyUpgradeBeta(c)
          \/ PromoteStable(c)
          \/ PublishStableFeed(c)
          \/ PublishBetaFeed(c)
@@ -116,7 +153,8 @@ Spec == Init /\ [][Next]_vars
 
 (* Safety invariants *)
 PromotionRequiresAllGates ==
-    \A c \in promotedStable: c \in t2Green /\ c \in reproMatched /\ c \in upgradePassed
+    \A c \in promotedStable:
+        c \in t2Green /\ c \in reproMatched /\ c \in upgradePassedStable
 
 FeedPreservesRequiredNatives ==
     /\ (feedStable /= "none" => commitNative[feedStable] \in publishedNatives)
@@ -126,5 +164,10 @@ FeedStableIsPromoted ==
     feedStable /= "none" => feedStable \in promotedStable
 
 FeedBetaIsUpgradeVerified ==
-    feedBeta /= "none" => feedBeta \in t2Green /\ feedBeta \in upgradePassed
+    feedBeta /= "none" => feedBeta \in t2Green /\ feedBeta \in upgradePassedBeta
+
+(* Action property: updating one edition's feed never drops an already-published edition *)
+FeedNeverDropped ==
+    [][(feedStable /= "none" => feedStable' /= "none")
+       /\ (feedBeta /= "none" => feedBeta' /= "none")]_vars
 =============================================================================

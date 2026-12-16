@@ -2,8 +2,8 @@
 """Verify cross-repository contract pins across local Collie checkouts.
 
 Checks pinned contract manifests in collieim-android against their upstream
-producer repositories (such as 0cwa/colliesocket) so silent fixture drift is
-caught automatically without editing any checkout.
+producer repositories (such as 0cwa/colliesocket) so silent fixture drift,
+unlisted files, or missing checkouts fail closed without editing any checkout.
 """
 from __future__ import annotations
 
@@ -11,18 +11,32 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any
 
 
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
+
 CONTRACTS = (
+    {
+        "name": "colliesocket-contract-v3",
+        "consumer": "collieim-android",
+        "manifest": "app/src/test/resources/colliesocket-contract-v3/copy-manifest.json",
+        "pin_file": "PIN.txt",
+        "producer": "colliesocket",
+        "producer_prefix": "contracts/encrypted-push/v3",
+        "require_full_producer_tree": True,
+    },
     {
         "name": "colliesocket-pairing-v1",
         "consumer": "collieim-android",
         "manifest": "app/src/test/resources/colliesocket-pairing-v1/copy-manifest.json",
         "producer": "colliesocket",
         "producer_prefix": "contracts/pairing/v1",
+        "require_full_producer_tree": False,
     },
     {
         "name": "colliesocket-encrypted-push-v4",
@@ -30,6 +44,7 @@ CONTRACTS = (
         "manifest": "app/src/test/resources/colliesocket-encrypted-push-v4/copy-manifest.json",
         "producer": "colliesocket",
         "producer_prefix": "contracts/encrypted-push/v4",
+        "require_full_producer_tree": True,
     },
 )
 
@@ -38,43 +53,118 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def verify_manifest_against_consumer(consumer_root: Path, manifest_rel: str) -> tuple[dict[str, Any] | None, list[str]]:
+def is_safe_rel_path(rel: str) -> bool:
+    if not rel or rel.startswith("/") or "\\" in rel:
+        return False
+    parts = rel.split("/")
+    return all(part not in ("", ".", "..") for part in parts)
+
+
+def verify_manifest_against_consumer(
+    consumer_root: Path, manifest_rel: str, *, allowed_metadata_files: set[str] | None = None
+) -> tuple[dict[str, Any] | None, list[str]]:
     errors: list[str] = []
     manifest_path = consumer_root / manifest_rel
-    if not manifest_path.is_file():
+    if not manifest_path.is_file() or manifest_path.is_symlink():
         return None, [f"missing manifest: {manifest_path}"]
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         return None, [f"unreadable manifest {manifest_path}: {exc}"]
+    if not isinstance(manifest, dict):
+        return None, [f"{manifest_rel}: manifest root must be a JSON object"]
     files = manifest.get("files")
     if not isinstance(files, list) or not files:
         return manifest, [f"{manifest_rel}: manifest has no files list"]
+
     base_dir = manifest_path.parent
+    manifest_name = manifest_path.name
+    pinned_paths: set[str] = set()
     for entry in files:
+        if not isinstance(entry, dict):
+            errors.append(f"{manifest_rel}: malformed file entry {entry!r}")
+            continue
         rel = entry.get("path")
         expected = entry.get("sha256")
         if not isinstance(rel, str) or not isinstance(expected, str):
             errors.append(f"{manifest_rel}: malformed file entry {entry!r}")
             continue
+        if not is_safe_rel_path(rel):
+            errors.append(f"{manifest_rel}: unsafe relative path {rel!r}")
+            continue
+        if not HEX64_RE.fullmatch(expected):
+            errors.append(f"{manifest_rel}: invalid sha256 for {rel}: {expected!r}")
+            continue
+        if rel in pinned_paths:
+            errors.append(f"{manifest_rel}: duplicate pinned file {rel}")
+            continue
+        pinned_paths.add(rel)
+
         target = base_dir / rel
-        if not target.is_file():
-            errors.append(f"{manifest_rel}: missing pinned file {rel}")
+        if target.is_symlink() or not target.is_file():
+            errors.append(f"{manifest_rel}: missing or symlinked pinned file {rel}")
+            continue
+        try:
+            target.resolve().relative_to(base_dir.resolve())
+        except ValueError:
+            errors.append(f"{manifest_rel}: path escapes manifest directory {rel}")
             continue
         actual = sha256_bytes(target.read_bytes())
         if actual != expected:
             errors.append(f"{manifest_rel}: hash mismatch for {rel} (expected {expected}, got {actual})")
+
+    # Verify inventory completeness: no unlisted extra files under base_dir.
+    metadata_names = {manifest_name} | (allowed_metadata_files or set())
+    if base_dir.is_dir():
+        for path in sorted(base_dir.rglob("*")):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            rel_actual = path.relative_to(base_dir).as_posix()
+            if rel_actual in metadata_names:
+                continue
+            if rel_actual not in pinned_paths:
+                errors.append(f"{manifest_rel}: unlisted file in consumer directory: {rel_actual}")
     return manifest, errors
 
 
+def _producer_main_ref(producer_root: Path) -> str | None:
+    for ref in ("origin/main", "HEAD"):
+        res = subprocess.run(
+            ["git", "-C", str(producer_root), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return None
+
+
+def _read_pin_revision(base_dir: Path, pin_file: str) -> str | None:
+    pin_path = base_dir / pin_file
+    if not pin_path.is_file() or pin_path.is_symlink():
+        return None
+    text = pin_path.read_text(encoding="utf-8")
+    match = re.search(r"pin:\s*([0-9a-f]{40})\b", text, re.IGNORECASE)
+    return match.group(1).lower() if match else None
+
+
 def verify_manifest_against_producer(
-    producer_root: Path, producer_prefix: str, manifest: dict[str, Any]
+    producer_root: Path,
+    producer_prefix: str,
+    manifest: dict[str, Any],
+    *,
+    pinned_revision: str | None = None,
+    require_full_producer_tree: bool = True,
 ) -> list[str]:
     errors: list[str] = []
-    rev = manifest.get("source_revision")
-    if not isinstance(rev, str) or not rev:
-        return ["manifest missing source_revision"]
-    # Verify the pinned commit exists in the producer repository and its files match byte-for-byte.
+    main_commit = _producer_main_ref(producer_root)
+    if not main_commit:
+        return [f"producer {producer_root.name} has no resolvable main/HEAD commit"]
+
+    rev = manifest.get("source_revision") or pinned_revision
+    if not isinstance(rev, str) or not HEX40_RE.fullmatch(rev):
+        return [f"manifest missing valid 40-hex source_revision (got {rev!r})"]
     check_rev = subprocess.run(
         ["git", "-C", str(producer_root), "cat-file", "-e", f"{rev}^{{commit}}"],
         stdout=subprocess.DEVNULL,
@@ -83,10 +173,28 @@ def verify_manifest_against_producer(
     )
     if check_rev.returncode != 0:
         return [f"producer {producer_root.name} does not contain pinned revision {rev}"]
+    anc = subprocess.run(
+        ["git", "-C", str(producer_root), "merge-base", "--is-ancestor", rev, main_commit],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if anc.returncode != 0:
+        errors.append(
+            f"producer {producer_root.name} pinned revision {rev} is not an ancestor of {main_commit}"
+        )
+    target_rev = rev
+
+    # Verify every pinned file matches producer byte-for-byte at target_rev.
+    pinned_paths: set[str] = set()
     for entry in manifest.get("files", []):
-        rel = entry["path"]
-        expected = entry["sha256"]
-        spec = f"{rev}:{producer_prefix}/{rel}"
+        if not isinstance(entry, dict):
+            continue
+        rel = entry.get("path")
+        expected = entry.get("sha256")
+        if not isinstance(rel, str) or not isinstance(expected, str):
+            continue
+        pinned_paths.add(rel)
+        spec = f"{target_rev}:{producer_prefix}/{rel}"
         blob = subprocess.run(
             ["git", "-C", str(producer_root), "cat-file", "blob", spec],
             stdout=subprocess.PIPE,
@@ -98,6 +206,40 @@ def verify_manifest_against_producer(
         actual = sha256_bytes(blob.stdout)
         if actual != expected:
             errors.append(f"producer {producer_root.name} {spec} hash mismatch (manifest {expected}, git {actual})")
+
+    # Check producer tree inventory completeness when the consumer pins the full contract tree.
+    if require_full_producer_tree:
+        ls_tree = subprocess.run(
+            ["git", "-C", str(producer_root), "ls-tree", "-r", "--name-only", f"{target_rev}:{producer_prefix}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if ls_tree.returncode != 0:
+            errors.append(f"producer {producer_root.name} missing tree {target_rev}:{producer_prefix}")
+        else:
+            producer_files = {
+                line.strip()
+                for line in ls_tree.stdout.splitlines()
+                if line.strip() and line.strip() != "copy-manifest.json"
+            }
+            unpinned = sorted(producer_files - pinned_paths)
+            for extra in unpinned:
+                errors.append(f"producer {producer_root.name} {producer_prefix}/{extra} is not listed in copy-manifest.json")
+
+    # Detect producer-ahead drift: any diff in producer_prefix between target_rev and main_commit.
+    if target_rev != main_commit:
+        diff = subprocess.run(
+            ["git", "-C", str(producer_root), "diff", "--name-only", target_rev, main_commit, "--", producer_prefix],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if diff.returncode == 0 and diff.stdout.strip():
+            changed = ", ".join(diff.stdout.strip().splitlines())
+            errors.append(
+                f"producer {producer_root.name} ahead of pin {target_rev[:12]} at {main_commit[:12]} in {changed}"
+            )
     return errors
 
 
@@ -107,11 +249,32 @@ def check_all(dev_root: Path) -> list[dict[str, Any]]:
         consumer_root = dev_root / item["consumer"]
         producer_root = dev_root / item["producer"]
         if not consumer_root.is_dir():
-            results.append({"contract": item["name"], "status": "SKIPPED", "errors": [f"missing {consumer_root}"]})
+            results.append({
+                "contract": item["name"],
+                "status": "MISSING",
+                "errors": [f"missing consumer checkout {consumer_root}"],
+            })
             continue
-        manifest, errors = verify_manifest_against_consumer(consumer_root, item["manifest"])
-        if manifest and not errors and producer_root.is_dir():
-            errors.extend(verify_manifest_against_producer(producer_root, item["producer_prefix"], manifest))
+        pin_file = item.get("pin_file")
+        allowed_meta = {pin_file} if isinstance(pin_file, str) else set()
+        manifest, errors = verify_manifest_against_consumer(
+            consumer_root, item["manifest"], allowed_metadata_files=allowed_meta
+        )
+        pinned_rev = None
+        if isinstance(pin_file, str):
+            pinned_rev = _read_pin_revision((consumer_root / item["manifest"]).parent, pin_file)
+        if not producer_root.is_dir():
+            errors.append(f"missing producer checkout {producer_root}")
+        elif manifest and not errors:
+            errors.extend(
+                verify_manifest_against_producer(
+                    producer_root,
+                    item["producer_prefix"],
+                    manifest,
+                    pinned_revision=pinned_rev,
+                    require_full_producer_tree=bool(item.get("require_full_producer_tree", True)),
+                )
+            )
         results.append({
             "contract": item["name"],
             "status": "OK" if not errors else "DRIFT",
@@ -124,6 +287,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dev-root", type=Path, default=Path(__file__).resolve().parents[3])
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--allow-missing",
+        action="store_true",
+        help="Exit 0 when checkouts are missing (otherwise missing checkouts fail closed).",
+    )
     args = parser.parse_args(argv)
     results = check_all(args.dev_root)
     if args.json:
@@ -132,7 +300,8 @@ def main(argv: list[str] | None = None) -> int:
         for res in results:
             detail = "; ".join(res["errors"]) if res["errors"] else "manifest and producer hashes match"
             print(f"{res['status']} {res['contract']}: {detail}")
-    return 1 if any(r["status"] == "DRIFT" for r in results) else 0
+    failing = {"DRIFT"} if args.allow_missing else {"DRIFT", "MISSING"}
+    return 1 if any(r["status"] in failing for r in results) else 0
 
 
 if __name__ == "__main__":
