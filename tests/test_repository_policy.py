@@ -127,14 +127,15 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(self.status([malformed]), 'DRIFT')
 
     def test_current_main_can_be_protected_by_separate_rulesets(self):
-        desired = self.app['rulesets'][0]['request']
+        desired = self.policy['repositories'][ENGINEERING]['rulesets'][0]['request']
         signatures = copy.deepcopy(desired)
         signatures['rules'] = [{'type': 'required_signatures'}]
         pr_rules = copy.deepcopy(desired)
         pr_rules['rules'] = [copy.deepcopy(x) for x in desired['rules'] if x['type'] != 'required_signatures']
+        self.assertNotEqual(len(pr_rules['rules']), len(desired['rules']))
         for rule in desired['rules']:
             self.assertEqual(self.status([pr_rules, signatures], desired, 'refs/heads/main', rule), 'OK')
-        pr_rules['rules'][-1]['parameters']['required_status_checks'] = [{'context': 'Fast lint'}]
+        pr_rules['rules'][-1]['parameters']['required_status_checks'] = [{'context': 'checks'}]
         self.assertEqual(self.status([pr_rules, signatures], desired, 'refs/heads/main', desired['rules'][-1]), 'DRIFT')
 
     def test_main_requires_code_owner_review_in_both_repositories(self):
@@ -221,7 +222,7 @@ class PolicyTest(unittest.TestCase):
         def get(path):
             paths.append(path)
             if path == f'repos/{APP}':
-                return {'default_branch': 'main'}
+                return {'default_branch': 'main', 'allow_auto_merge': True, 'has_issues': 1}
             if '/branches?' in path:
                 return [{'name': f'work/{n}'} for n in range(100)] if path.endswith('page=1') else [{'name': 'main'}]
             if '/rulesets?' in path:
@@ -233,6 +234,8 @@ class PolicyTest(unittest.TestCase):
         state = snapshot['repositories'][APP]
         self.assertEqual(len(state['branches']), 101)
         self.assertEqual(state['rulesets'], [self.creation])
+        self.assertIs(state['allow_auto_merge'], True)
+        self.assertNotIn('has_issues', state)
         self.assertEqual(state['errors'], [])
         self.assertEqual(len(paths), 5)
 
@@ -274,38 +277,62 @@ class PolicyTest(unittest.TestCase):
     def test_policy_covers_all_nine_public_repositories_and_settings(self):
         self.assertEqual(set(self.policy['repositories']), checker.REPOSITORIES)
         self.assertEqual(len(checker.REPOSITORIES), 9)
+        required_types = {'deletion', 'non_fast_forward', 'pull_request', 'required_signatures', 'required_status_checks'}
         for repo, desired in self.policy['repositories'].items():
             with self.subTest(repository=repo):
                 self.assertIs(desired['allow_auto_merge'], True)
                 self.assertIs(desired['has_issues'], True)
+                default_ref = 'refs/heads/' + desired['default_branch']
+                current_default_rules = set()
+                for entry in desired['rulesets']:
+                    req = entry['request']
+                    if entry['phase'] == 'current' and default_ref in req['conditions']['ref_name']['include']:
+                        for rule in req['rules']:
+                            current_default_rules.add(rule['type'])
+                            if rule['type'] == 'required_signatures':
+                                for actor in req['bypass_actors']:
+                                    self.assertEqual(actor['bypass_mode'], 'pull_request')
+                self.assertTrue(required_types.issubset(current_default_rules))
 
     def test_repo_settings_drift_and_fail_on_drift_exit_code(self):
-        desired = {'repositories': {ENGINEERING: self.policy['repositories'][ENGINEERING]}}
-        ok_state = {
+        app_desired = {'repositories': {APP: self.policy['repositories'][APP]}}
+        app_current_rulesets = [x['request'] for x in self.app['rulesets'] if x['phase'] == 'current']
+        ok_app_state = {
             'default_branch': 'main',
             'allow_auto_merge': True,
             'has_issues': True,
             'branches': ['main'],
-            'rulesets': [x['request'] for x in self.policy['repositories'][ENGINEERING]['rulesets']],
+            'rulesets': app_current_rulesets,
             'errors': [],
         }
-        drift_state = dict(ok_state, has_issues=False)
-        unknown_state = {k: v for k, v in ok_state.items() if k != 'allow_auto_merge'}
+        drift_state = dict(ok_app_state, has_issues=False)
+        unknown_setting_state = {k: v for k, v in ok_app_state.items() if k != 'allow_auto_merge'}
         with tempfile.TemporaryDirectory() as directory:
             policy_path = Path(directory) / 'policy.json'
-            policy_path.write_text(json.dumps({'schema': 1, 'repositories': desired['repositories']}))
-            for name, state, expected_code in (
-                ('ok', ok_state, 0),
-                ('drift', drift_state, 1),
-                ('unknown', unknown_state, 1),
+            policy_path.write_text(json.dumps({'schema': 1, 'repositories': app_desired['repositories']}))
+            for name, snapshot_repos, expected_code in (
+                ('ok_ignores_non_current_phases', {APP: ok_app_state}, 0),
+                ('drift_setting', {APP: drift_state}, 1),
+                ('unknown_setting', {APP: unknown_setting_state}, 1),
+                ('missing_repo_observation_unknown', {}, 1),
+                ('collection_error_observation_unknown', {APP: {'errors': ['403']}}, 1),
             ):
                 snap_path = Path(directory) / f'{name}.json'
-                snap_path.write_text(json.dumps({'schema': 1, 'repositories': {ENGINEERING: state}}))
+                snap_path.write_text(json.dumps({'schema': 1, 'repositories': snapshot_repos}))
                 with (patch.object(checker, 'collect', side_effect=AssertionError('offline requested')),
                       contextlib.redirect_stdout(io.StringIO())):
                     code = checker.main(['--policy', str(policy_path), '--snapshot', str(snap_path), '--fail-on-drift'])
                 with self.subTest(case=name):
                     self.assertEqual(code, expected_code)
+
+            malformed_policy = copy.deepcopy(app_desired)
+            malformed_policy['repositories'][APP]['allow_auto_merge'] = 1
+            bad_policy_path = Path(directory) / 'bad_policy.json'
+            bad_policy_path.write_text(json.dumps({'schema': 1, 'repositories': malformed_policy['repositories']}))
+            ok_snap = Path(directory) / 'ok_ignores_non_current_phases.json'
+            with (patch.object(checker, 'collect', side_effect=AssertionError('offline requested')),
+                  contextlib.redirect_stderr(io.StringIO())):
+                self.assertEqual(checker.main(['--policy', str(bad_policy_path), '--snapshot', str(ok_snap)]), 2)
 
 
 if __name__ == '__main__':
