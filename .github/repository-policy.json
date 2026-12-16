@@ -1,10 +1,12 @@
 {
   "schema": 1,
-  "purpose": "Reviewed desired GitHub ruleset request bodies. This file does not apply rules or authorize release sources.",
-  "runbook": "docs/DUAL-RELEASE-POLICY.md",
+  "purpose": "Reviewed desired GitHub ruleset request bodies across all nine public Collie repositories. This file does not apply rules or authorize release sources.",
+  "runbook": "docs/TESTING-AND-VERIFICATION.md",
   "repositories": {
     "0cwa/collieim-android": {
       "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
       "source_refs": [
         {
           "ref": "refs/heads/main",
@@ -18,7 +20,7 @@
       "rulesets": [
         {
           "phase": "current",
-          "activation_note": "Apply code owner review and app merge methods to the existing main rulesets; preserve unrelated rules.",
+          "activation_note": "Apply code owner review, app merge methods, and non-skippable Tests passed status to main.",
           "request": {
             "name": "Protect app main",
             "target": "branch",
@@ -38,9 +40,6 @@
               },
               {
                 "type": "non_fast_forward"
-              },
-              {
-                "type": "required_signatures"
               },
               {
                 "type": "pull_request",
@@ -68,6 +67,9 @@
                     },
                     {
                       "context": "Layer trailers"
+                    },
+                    {
+                      "context": "Tests passed"
                     }
                   ]
                 }
@@ -136,6 +138,35 @@
           }
         },
         {
+          "phase": "current",
+          "activation_note": "Require signed commits on main with maintainer pull-request bypass for verified upstream Signal/Molly merges.",
+          "request": {
+            "name": "Require verified signatures on main",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [
+              {
+                "actor_id": 1490936,
+                "actor_type": "User",
+                "bypass_mode": "pull_request"
+              }
+            ],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "required_signatures"
+              }
+            ]
+          }
+        },
+        {
           "phase": "reviewed-rules-change",
           "activation_note": "Preserve the existing RepositoryRole 5 creation authority. Split creation from existing ruleset 26505853 only after installing the separate immutable-tag rules.",
           "request": {
@@ -197,8 +228,611 @@
         }
       ]
     },
+    "0cwa/Collie-Desktop": {
+      "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/main",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Require PRs, Linux quality, and Layer catalog on main.",
+          "request": {
+            "name": "Tests must pass before merging",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "Linux quality",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Layer catalog",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": "current",
+          "activation_note": "Require signed commits on main with maintainer pull-request bypass for upstream Signal Desktop merges.",
+          "request": {
+            "name": "Require verified signatures on main",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [
+              {
+                "actor_id": 1490936,
+                "actor_type": "User",
+                "bypass_mode": "pull_request"
+              }
+            ],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "required_signatures"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "0cwa/collie-pack": {
+      "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/main",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Require PRs, signed commits, rust, and screenshot checks on main.",
+          "request": {
+            "name": "Tests must pass before merging",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "required_signatures"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "rust",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "screenshot",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "0cwa/colliesocket": {
+      "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/main",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Active rulesets protecting CollieSocket main and its five contract/image checks.",
+          "request": {
+            "name": "Protect CollieSocket main",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "Contract and independent sender evidence",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Server unit and synthetic CLI checks",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Fake Signal delivery and release isolation",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Local image linux/amd64",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "Local image linux/arm64",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": "current",
+          "activation_note": "Require signed commits on main with maintainer pull-request bypass for upstream MollySocket merges.",
+          "request": {
+            "name": "Require verified signatures on main",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [
+              {
+                "actor_id": 1490936,
+                "actor_type": "User",
+                "bypass_mode": "pull_request"
+              }
+            ],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "required_signatures"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "0cwa/collie-howl": {
+      "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/main",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Require PRs, signed commits, and checks on main.",
+          "request": {
+            "name": "Tests must pass before merging",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "required_signatures"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "checks",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "0cwa/collie-barkup": {
+      "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/main",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Require PRs, signed commits, and checks on main.",
+          "request": {
+            "name": "Tests must pass before merging",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "required_signatures"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "checks",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "0cwa/collie-whistle": {
+      "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/main",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Require PRs, signed commits, and test checks on main.",
+          "request": {
+            "name": "Tests must pass before merging",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/main"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "required_signatures"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash",
+                    "rebase"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "test",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "0cwa/Collieglot": {
+      "default_branch": "master",
+      "allow_auto_merge": true,
+      "has_issues": true,
+      "source_refs": [
+        {
+          "ref": "refs/heads/master",
+          "phase": "current"
+        }
+      ],
+      "rulesets": [
+        {
+          "phase": "current",
+          "activation_note": "Require PRs, Maintenance checks, and arm64 APK build on master.",
+          "request": {
+            "name": "Tests must pass before merging",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/master"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "deletion"
+              },
+              {
+                "type": "non_fast_forward"
+              },
+              {
+                "type": "pull_request",
+                "parameters": {
+                  "required_approving_review_count": 0,
+                  "dismiss_stale_reviews_on_push": false,
+                  "require_code_owner_review": false,
+                  "require_last_push_approval": false,
+                  "required_review_thread_resolution": false,
+                  "require_extra_approval_for_unattributed_changes": true,
+                  "allowed_merge_methods": [
+                    "merge",
+                    "squash"
+                  ]
+                }
+              },
+              {
+                "type": "required_status_checks",
+                "parameters": {
+                  "strict_required_status_checks_policy": false,
+                  "do_not_enforce_on_create": false,
+                  "required_status_checks": [
+                    {
+                      "context": "Maintenance checks",
+                      "integration_id": 15368
+                    },
+                    {
+                      "context": "build (arm64-v8a, arm64)",
+                      "integration_id": 15368
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "phase": "current",
+          "activation_note": "Require signed commits on master with maintainer pull-request bypass for upstream merges.",
+          "request": {
+            "name": "Require verified signatures on master",
+            "target": "branch",
+            "enforcement": "active",
+            "bypass_actors": [
+              {
+                "actor_id": 1490936,
+                "actor_type": "User",
+                "bypass_mode": "pull_request"
+              }
+            ],
+            "conditions": {
+              "ref_name": {
+                "include": [
+                  "refs/heads/master"
+                ],
+                "exclude": []
+              }
+            },
+            "rules": [
+              {
+                "type": "required_signatures"
+              }
+            ]
+          }
+        }
+      ]
+    },
     "0cwa/collie-release-engineering": {
       "default_branch": "main",
+      "allow_auto_merge": true,
+      "has_issues": true,
       "source_refs": [
         {
           "ref": "refs/heads/main",
@@ -259,86 +893,6 @@
                     },
                     {
                       "context": "tooling-tests"
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        }
-      ]
-    },
-    "0cwa/colliesocket": {
-      "default_branch": "main",
-      "source_refs": [
-        {
-          "ref": "refs/heads/main",
-          "phase": "current"
-        }
-      ],
-      "rulesets": [
-        {
-          "phase": "gated-socket-source",
-          "activation_note": "Proposed controls only. Recheck these exact job names against a successful current PR run before applying. This does not enable the inherited upstream-only release workflow.",
-          "request": {
-            "name": "Protect CollieSocket main",
-            "target": "branch",
-            "enforcement": "active",
-            "bypass_actors": [],
-            "conditions": {
-              "ref_name": {
-                "include": [
-                  "refs/heads/main"
-                ],
-                "exclude": []
-              }
-            },
-            "rules": [
-              {
-                "type": "deletion"
-              },
-              {
-                "type": "non_fast_forward"
-              },
-              {
-                "type": "required_signatures"
-              },
-              {
-                "type": "pull_request",
-                "parameters": {
-                  "required_approving_review_count": 0,
-                  "dismiss_stale_reviews_on_push": false,
-                  "require_code_owner_review": false,
-                  "require_last_push_approval": false,
-                  "required_review_thread_resolution": false,
-                  "require_extra_approval_for_unattributed_changes": true,
-                  "allowed_merge_methods": [
-                    "merge",
-                    "squash",
-                    "rebase"
-                  ]
-                }
-              },
-              {
-                "type": "required_status_checks",
-                "parameters": {
-                  "strict_required_status_checks_policy": false,
-                  "do_not_enforce_on_create": false,
-                  "required_status_checks": [
-                    {
-                      "context": "Contract and independent sender evidence"
-                    },
-                    {
-                      "context": "Server unit and synthetic CLI checks"
-                    },
-                    {
-                      "context": "Fake Signal delivery and release isolation"
-                    },
-                    {
-                      "context": "Local image linux/amd64"
-                    },
-                    {
-                      "context": "Local image linux/arm64"
                     }
                   ]
                 }

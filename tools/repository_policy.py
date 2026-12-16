@@ -17,8 +17,14 @@ from typing import Any
 POLICY = Path(__file__).resolve().parents[1] / '.github/repository-policy.json'
 REPOSITORIES = {
     '0cwa/collieim-android',
-    '0cwa/collie-release-engineering',
+    '0cwa/Collie-Desktop',
+    '0cwa/collie-pack',
     '0cwa/colliesocket',
+    '0cwa/collie-howl',
+    '0cwa/collie-barkup',
+    '0cwa/collie-whistle',
+    '0cwa/Collieglot',
+    '0cwa/collie-release-engineering',
 }
 
 
@@ -63,7 +69,12 @@ def collect(policy: dict[str, Any], get=github_get) -> dict[str, Any]:
         snapshot['repositories'][repository] = state
         try:
             base = f'repos/{repository}'
-            state['default_branch'] = get(base)['default_branch']
+            repo_meta = get(base)
+            state['default_branch'] = repo_meta['default_branch']
+            if isinstance(repo_meta.get('allow_auto_merge'), bool):
+                state['allow_auto_merge'] = repo_meta['allow_auto_merge']
+            if isinstance(repo_meta.get('has_issues'), bool):
+                state['has_issues'] = repo_meta['has_issues']
             state['branches'] = [x['name'] for x in pages(f'{base}/branches', get)]
             if (any(not isinstance(x, str) for x in state['branches']) or
                     len(state['branches']) != len(set(state['branches']))):
@@ -227,6 +238,17 @@ def report(policy: dict[str, Any], snapshot: dict[str, Any]) -> list[dict[str, s
         default_ref = 'refs/heads/' + state['default_branch']
         add('OK' if state['default_branch'] == desired['default_branch'] else 'DRIFT',
             'default branch', 'current', f"Observed {state['default_branch']}; expected {desired['default_branch']}.")
+        for setting in ('allow_auto_merge', 'has_issues'):
+            if setting in desired:
+                if type(desired[setting]) is not bool:
+                    raise ValueError(f'{repository}: {setting} must be a boolean')
+                observed_setting = state.get(setting)
+                if type(observed_setting) is not bool:
+                    add('UNKNOWN', setting, 'current', f'Repository {setting} value unavailable in snapshot.')
+                elif observed_setting == desired[setting]:
+                    add('OK', setting, 'current', f'Observed {observed_setting}; expected {desired[setting]}.')
+                else:
+                    add('DRIFT', setting, 'current', f'Observed {observed_setting}; expected {desired[setting]}.')
         for source in desired['source_refs']:
             ref = source['ref']
             if '*' in ref:
@@ -257,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--policy', type=Path, default=POLICY)
     parser.add_argument('--snapshot', type=Path, help='Offline schema 1 snapshot; makes no network requests.')
     parser.add_argument('--json', action='store_true', help='Print the drift report as JSON.')
+    parser.add_argument('--fail-on-drift', action='store_true',
+                        help='Exit 1 if any current or observation finding is DRIFT or UNKNOWN.')
     args = parser.parse_args(argv)
     try:
         policy = read_json(args.policy)
@@ -265,13 +289,19 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f'repository policy: {exc}', file=sys.stderr)
         return 2
+    has_drift = any(x['phase'] in ('current', 'observation') and x['status'] != 'OK' for x in findings)
     if args.json:
-        print(json.dumps({'schema': 1, 'scope': 'rulesets only', 'findings': findings}, indent=2))
+        print(json.dumps({'schema': 1, 'scope': 'rulesets and repo settings', 'findings': findings}, indent=2))
     else:
-        print('Ruleset coverage only; classic branch protection, environments and release evidence are not evaluated.')
+        print('Ruleset and repository-setting coverage; classic branch protection, environments and release evidence are not evaluated.')
         for finding in findings:
             print('{status} [{phase}] {repository} {item}: {detail}'.format(**finding))
-        print('Advisory report: no rules or refs changed; OK is not release approval. Known drift does not fail this command.')
+        if args.fail_on_drift:
+            print('Failing on current or observation drift/unknown findings (--fail-on-drift).')
+        else:
+            print('Advisory report: no rules or refs changed; OK is not release approval. Known drift does not fail this command.')
+    if args.fail_on_drift and has_drift:
+        return 1
     return 0
 
 
