@@ -27,6 +27,14 @@ python3 tools/ci/check_public_hygiene.py --base origin/main
 ```sh
 python3 tools/repository_policy.py --fail-on-drift
 python3 tools/parity/report.py --no-fetch
+python3 tools/contracts/check_drift.py --dev-root ..
+python3 tools/ci/scorecard.py --limit 30
+```
+
+## Formal verification (TLA+)
+```sh
+java -XX:+UseParallelGC -cp /path/to/tla2tools.jar tlc2.TLC \
+  -workers auto -config docs/formal/ReleaseAndFeedPipeline.cfg docs/formal/ReleaseAndFeedPipeline.tla
 ```
 
 ## Repro-first and incident-to-check discipline
