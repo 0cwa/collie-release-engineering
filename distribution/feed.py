@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import beta_inputs, binary_repo, site_page  # noqa: E402
+import beta_inputs, binary_repo, collieglot_inputs, site_page  # noqa: E402
 import channel_profile as channels  # noqa: E402
 import retained_artifacts  # noqa: E402
 import release_inputs  # noqa: E402
@@ -38,9 +38,11 @@ def sha256(path):
     return h.hexdigest()
 
 
-def verify_collieglot_transition(previous, code, version, digest, reviewed_digest):
-    if (code, version) != (32, '0.2.0') or digest != reviewed_digest:
-        raise ValueError('Collieglot APK differs from the reviewed release')
+def verify_collieglot_transition(previous, code, version, digest, expected_tag=None):
+    tag = expected_tag or (channels.COLLIEGLOT.tag_prefix + version)
+    if (type(code) is not int or code <= 0 or not collieglot_inputs.TAG.fullmatch(tag)
+            or tag != channels.COLLIEGLOT.tag_prefix + version):
+        raise ValueError('Collieglot APK version differs from the published full release')
     if previous and (code < previous['version_code'] or
                      (code == previous['version_code'] and
                       (version != previous['version_name'] or digest != previous['sha256']))):
@@ -287,7 +289,7 @@ def stage_app(work, fastlane, profile, builds):
 
 def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fingerprint,
                  beta_apk=None, beta_fastlane=None, beta_tag=None, previous_beta=None,
-                 collieglot_apk=None, collieglot_fastlane=None):
+                 collieglot_apk=None, collieglot_fastlane=None, collieglot_tag=None):
     stable, beta = channels.STABLE, channels.BETA
     builds = []
     for apk in sorted(Path(apks).glob('*.apk')):
@@ -320,9 +322,11 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
     glot_builds = []
     if collieglot_apk is not None:
         code, version = apk_identity(collieglot_apk, build_tools, channels.COLLIEGLOT)
-        if (code, version) != (32, '0.2.0'):
-            raise ValueError('Collieglot APK version differs from the reviewed release')
-        glot_builds = [(code, version, 'collieglot-v0.2.0', collieglot_apk)]
+        glot_tag = collieglot_tag or (channels.COLLIEGLOT.tag_prefix + version)
+        if (type(code) is not int or code <= 0 or not collieglot_inputs.TAG.fullmatch(glot_tag)
+                or glot_tag != channels.COLLIEGLOT.tag_prefix + version):
+            raise ValueError('Collieglot APK version differs from the published full release')
+        glot_builds = [(code, version, glot_tag, collieglot_apk)]
         stage_app(work, collieglot_fastlane, channels.COLLIEGLOT, glot_builds)
 
     config = (HERE / 'config.public.yml').read_text()
@@ -380,6 +384,41 @@ def carried_beta_inputs(previous, work):
     return previous.root / carried['path'], listing, tag, native_plan
 
 
+def carried_collieglot_inputs(previous, work):
+    """Reuse the signed, previously verified Collieglot APK and listing from the frozen snapshot."""
+    carried = previous.collieglot_release
+    tag = channels.COLLIEGLOT.tag_prefix + carried['version_name']
+    index_path = previous.root / retained_artifacts.STABLE_ROUTE / 'index-v2.json'
+    index = json.loads(index_path.read_text())
+    metadata = index['packages'][channels.COLLIEGLOT.package]['metadata']
+    work.mkdir()
+    listing = work / 'fastlane'
+    listing.mkdir()
+    for field, filename in (('name', 'title.txt'), ('summary', 'short_description.txt'),
+                            ('description', 'full_description.txt')):
+        for locale, text in (metadata.get(field) or {}).items():
+            target = listing / locale / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+    repo_assets = previous.root / retained_artifacts.STABLE_ROUTE / channels.COLLIEGLOT.package
+    if repo_assets.is_dir():
+        for locale_dir in sorted(p for p in repo_assets.iterdir() if p.is_dir()):
+            images = listing / locale_dir.name / 'images'
+            for name in ('icon.png', 'featureGraphic.png'):
+                src = locale_dir / name
+                if src.is_file():
+                    images.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, images / name)
+            shots = locale_dir / 'phoneScreenshots'
+            if shots.is_dir():
+                dst_shots = images / 'phoneScreenshots'
+                for shot in sorted(shots.glob('*.png')):
+                    if f'{locale_dir.name}/images/phoneScreenshots/{shot.name}' in collieglot_inputs.SCREENSHOTS:
+                        dst_shots.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(shot, dst_shots / shot.name)
+    return previous.root / carried['path'], listing, tag
+
+
 def keystore_fingerprint(keystore):
     der = subprocess.run(['keytool', '-exportcert', '-keystore', str(keystore), '-storetype', 'PKCS12',
                           '-alias', 'collie-repo', '-storepass:env', 'FDROID_KEYSTORE_PASS'],
@@ -430,6 +469,9 @@ def main():
     p.add_argument('--beta-tag', help='new verified immutable TrailBlazer prerelease tag')
     p.add_argument('--collieglot-apk', type=Path)
     p.add_argument('--collieglot-fastlane', type=Path)
+    p.add_argument('--collieglot-tag', help='exact published Collieglot full release tag')
+    p.add_argument('--collieglot-receipt', type=Path,
+                   help='staged Collieglot receipt JSON binding APK digest and size')
     p.add_argument('--migration-beta-sha256', help='approved digest of the new updater migration APK')
     p.add_argument('--previous-site',type=Path,
                    help='retain published immutable URLs from this frozen pre-build site snapshot')
@@ -465,6 +507,10 @@ def main():
 
     if bool(a.collieglot_apk) != bool(a.collieglot_fastlane):
         p.error('--collieglot-apk and --collieglot-fastlane are required together')
+    if a.collieglot_tag and not a.collieglot_apk:
+        p.error('--collieglot-tag requires --collieglot-apk and --collieglot-fastlane')
+    if a.collieglot_receipt and not a.collieglot_apk:
+        p.error('--collieglot-receipt requires --collieglot-apk and --collieglot-fastlane')
     site = Path(a.site)
     work = site.parent / 'fdroid-work'
     if site.exists() or work.exists():
@@ -489,14 +535,23 @@ def main():
         beta_apk, beta_fastlane, beta_tag, native_plan = carried_beta_inputs(
             previous, site.parent / 'served-beta-inputs')
         a.keep_native_plan.append(native_plan)
-    if previous and previous.collieglot_release:
-        if not a.collieglot_apk:
-            raise ValueError('rebuilding an existing Collieglot feed requires its verified APK and listing')
-    if a.collieglot_apk:
-        code, version = apk_identity(a.collieglot_apk, Path(a.build_tools), channels.COLLIEGLOT)
-        pin = json.loads((HERE / 'collieglot-release.json').read_text())
+    collieglot_apk, collieglot_fastlane, collieglot_tag = a.collieglot_apk, a.collieglot_fastlane, a.collieglot_tag
+    if previous and previous.collieglot_release and not collieglot_apk:
+        collieglot_apk, collieglot_fastlane, collieglot_tag = carried_collieglot_inputs(
+            previous, site.parent / 'served-collieglot-inputs')
+    collieglot_release = None
+    if collieglot_apk:
+        code, version = apk_identity(collieglot_apk, Path(a.build_tools), channels.COLLIEGLOT)
+        digest = sha256(collieglot_apk)
+        if a.collieglot_receipt:
+            receipt = json.loads(a.collieglot_receipt.read_text())
+            if (receipt.get('sha256') != digest or receipt.get('bytes') != collieglot_apk.stat().st_size
+                    or receipt.get('version_code') != code or receipt.get('version_name') != version
+                    or (collieglot_tag and receipt.get('tag') != collieglot_tag)):
+                raise ValueError('Collieglot APK differs from its staged release receipt')
         verify_collieglot_transition(previous.collieglot_release if previous else None,
-                                    code, version, sha256(a.collieglot_apk), pin['sha256'])
+                                    code, version, digest, collieglot_tag)
+        collieglot_release = {'version_name': version, 'version_code': code}
     if a.migration_beta_sha256:
         previous_beta = previous.beta_release if previous else None
         if (not a.beta_apks or not previous_beta or
@@ -510,7 +565,8 @@ def main():
         a.apks, a.fastlane, a.keystore, Path(a.build_tools), work, site, tag=a.latest,
         fingerprint=fingerprint, beta_apk=beta_apk, beta_fastlane=beta_fastlane, beta_tag=beta_tag,
         previous_beta=previous.beta_release if previous else None,
-        collieglot_apk=a.collieglot_apk, collieglot_fastlane=a.collieglot_fastlane)
+        collieglot_apk=collieglot_apk, collieglot_fastlane=collieglot_fastlane,
+        collieglot_tag=collieglot_tag)
     site_page.render(site, REPO_URL, fingerprint, channels.STABLE.apk_certificate,
                      f'{APP_RELEASES}{a.latest}/collie.apk', state='preview' if a.preview else 'active',
                      include_trailblazer=beta_release is not None)
@@ -523,8 +579,8 @@ def main():
         state['preview'] = True
     if beta_release is not None:
         state['beta'] = beta_release
-    if a.collieglot_apk:
-        state['collieglot'] = {'version_name': '0.2.0', 'version_code': 32}
+    if collieglot_release is not None:
+        state['collieglot'] = collieglot_release
     if previous:
         native_keep = set(native_paths)
         for plan in a.keep_native_plan:

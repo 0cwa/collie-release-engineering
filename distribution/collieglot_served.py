@@ -1,4 +1,4 @@
-"""Check whether the signed live F-Droid index contains the pinned Collieglot APK."""
+"""Check whether the signed live F-Droid index serves the latest Collieglot full release."""
 import argparse
 import hashlib
 import json
@@ -21,8 +21,8 @@ def verify_entry(path):
     return entry
 
 
-def verify_apk(size, digest):
-    url = 'https://repo.collie.im/fdroid/repo/org.collieglot.translator_32.apk'
+def verify_apk(filename, size, digest):
+    url = f'https://repo.collie.im/fdroid/repo/{filename}'
     request = urllib.request.Request(url, headers={'Cache-Control': 'no-cache, no-store', 'Pragma': 'no-cache'})
     with urllib.request.urlopen(request, timeout=60) as response:
         final = urlparse(response.geturl())
@@ -36,13 +36,18 @@ def verify_apk(size, digest):
                 raise ValueError('live Collieglot APK exceeds signed size')
             actual.update(block)
     if count != size or actual.hexdigest() != digest:
-        raise ValueError('live Collieglot APK differs from the signed size or pinned digest')
+        raise ValueError('live Collieglot APK differs from the signed size or release digest')
 
 
-def check(work, *, fetch=feed._read_origin, entry_reader=verify_entry, apk_reader=verify_apk):
-    pin = json.loads(collieglot_inputs.PIN.read_text())
-    if set(pin) != {'commit', 'sha256'} or not release_inputs.SHA.fullmatch(pin['commit']) or not release_inputs.DIGEST.fullmatch(pin['sha256']):
-        raise ValueError('reviewed Collieglot release pin required')
+def check(work, *, tag=None, api=release_inputs.github_read, fetch=feed._read_origin,
+          entry_reader=verify_entry, apk_reader=verify_apk):
+    if tag is None:
+        release = collieglot_inputs.latest_release(api=api)
+    else:
+        if not isinstance(tag, str) or not collieglot_inputs.TAG.fullmatch(tag):
+            raise ValueError('Collieglot full release tag required')
+        release = collieglot_inputs.parse_release(
+            api(f'repos/{collieglot_inputs.REPO}/releases/tags/{tag}'), expected_tag=tag)
     status, jar = fetch('fdroid/repo/entry.jar', max_bytes=release_inputs.MAX_METADATA_RESPONSE_BYTES)
     if status != 200:
         raise ValueError('signed repository entry is unavailable')
@@ -67,21 +72,26 @@ def check(work, *, fetch=feed._read_origin, entry_reader=verify_entry, apk_reade
             version.get('releaseChannels') not in (None, []) for version in package['versions'].values()):
         raise ValueError('live Collieglot release channels must be absent or empty')
     releases = binary_repo.release_tuples(data, channels.COLLIEGLOT)
-    expected = (32, '0.2.0', pin['sha256'], 'org.collieglot.translator_32.apk', channels.COLLIEGLOT.apk_certificate)
-    if releases != {expected}:
-        raise ValueError('live signed Collieglot index entry differs from the reviewed APK')
+    if len(releases) != 1:
+        raise ValueError('live signed Collieglot index entry differs from the published release')
+    code, version, digest, filename, signer = next(iter(releases))
+    expected_filename = f'{channels.COLLIEGLOT.package}_{code}.apk'
+    if (type(code) is not int or code <= 0 or version != release['version'] or digest != release['sha256'] or
+            filename != expected_filename or signer != channels.COLLIEGLOT.apk_certificate):
+        raise ValueError('live signed Collieglot index entry differs from the published release')
     size = next(iter(package['versions'].values()))['file']['size']
-    if type(size) is not int or not 0 < size <= release_inputs.MAX_BYTES:
+    if type(size) is not int or size != release['bytes'] or not 0 < size <= release_inputs.MAX_BYTES:
         raise ValueError('live Collieglot APK size is invalid')
-    apk_reader(size, pin['sha256'])
+    apk_reader(filename, size, release['sha256'])
     return True
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--tag', help='exact Collieglot full release tag (defaults to latest full release)')
     parser.add_argument('--work', type=Path, required=True)
     args = parser.parse_args()
-    check(args.work)
+    check(args.work, tag=args.tag)
 
 
 if __name__ == '__main__':

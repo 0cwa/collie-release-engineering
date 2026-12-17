@@ -17,16 +17,20 @@ def served_inventory(files):
 
 
 class FeedCoexistenceTests(unittest.TestCase):
-    def test_collieglot_upgrade_requires_reviewed_digest_and_no_rollback(self):
-        old = {'version_code': 22, 'version_name': '0.1.1', 'sha256': 'a' * 64}
-        current = {'version_code': 32, 'version_name': '0.2.0', 'sha256': 'b' * 64}
-        feed.verify_collieglot_transition(old, 32, '0.2.0', 'b' * 64, 'b' * 64)
-        feed.verify_collieglot_transition(current, 32, '0.2.0', 'b' * 64, 'b' * 64)
-        for previous, digest, pin in ((current, 'c' * 64, 'c' * 64),
-                                       (old, 'c' * 64, 'b' * 64),
-                                       ({**current, 'version_code': 33}, 'b' * 64, 'b' * 64)):
+    def test_collieglot_upgrade_requires_matching_full_release_and_no_rollback(self):
+        old = {'version_code': 32, 'version_name': '0.2.0', 'sha256': 'a' * 64}
+        current = {'version_code': 42, 'version_name': '0.3.0', 'sha256': 'b' * 64}
+        feed.verify_collieglot_transition(old, 42, '0.3.0', 'b' * 64, 'collieglot-v0.3.0')
+        feed.verify_collieglot_transition(current, 42, '0.3.0', 'b' * 64, 'collieglot-v0.3.0')
+        for previous, code, version, digest, tag in (
+            (current, 42, '0.3.0', 'c' * 64, 'collieglot-v0.3.0'),
+            (current, 32, '0.2.0', 'a' * 64, 'collieglot-v0.2.0'),
+            ({**current, 'version_code': 43}, 42, '0.3.0', 'b' * 64, 'collieglot-v0.3.0'),
+            (old, 42, '0.3.0', 'b' * 64, 'collieglot-v0.2.0'),
+            (old, 42, '0.3.0-rc1', 'b' * 64, 'collieglot-v0.3.0-rc1'),
+        ):
             with self.assertRaises(ValueError):
-                feed.verify_collieglot_transition(previous, 32, '0.2.0', digest, pin)
+                feed.verify_collieglot_transition(previous, code, version, digest, tag)
 
     def setUp(self):
         self.beta={'fdroid/beta/repo/entry.jar':b'beta-index','fdroid/beta/repo/index-v2.json':b'{"beta":true}'}
@@ -164,10 +168,59 @@ class FeedCoexistenceTests(unittest.TestCase):
     def test_preview_stages_collieglot_with_both_existing_packages(self):
         workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/feeds-dry-run.yml').read_text()
         self.assertIn('distribution/collieglot_inputs.py', workflow)
-        self.assertIn('distribution/collieglot-release.json', workflow)
+        self.assertNotIn('distribution/collieglot-release.json', workflow)
         self.assertIn('--collieglot-apk "$RUNNER_TEMP/collieglot.apk"', workflow)
         self.assertIn('--collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata"', workflow)
+        self.assertIn('--collieglot-tag "$COLLIEGLOT_TAG"', workflow)
+        self.assertIn('set -o pipefail', workflow)
         self.assertIn('["im.collie.app", "im.collie.app.trailblazer", "org.collieglot.translator"]', workflow)
+
+    def test_carried_collieglot_inputs_reuses_frozen_snapshot_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snap = root / 'previous-site'
+            repo = snap / 'fdroid/repo'
+            assets = repo / 'org.collieglot.translator/en-US'
+            shots = assets / 'phoneScreenshots'
+            shots.mkdir(parents=True)
+            apk = repo / 'org.collieglot.translator_32.apk'
+            apk.write_bytes(b'signed-apk')
+            (assets / 'icon.png').write_bytes(b'\x89PNG\r\n\x1a\nicon')
+            (assets / 'featureGraphic.png').write_bytes(b'\x89PNG\r\n\x1a\nfeat')
+            (shots / '01_translate.png').write_bytes(b'\x89PNG\r\n\x1a\n1')
+            (shots / 'unreviewed.png').write_bytes(b'\x89PNG\r\n\x1a\nbad')
+            (repo / 'index-v2.json').write_text(json.dumps({'packages': {'org.collieglot.translator': {
+                'metadata': {
+                    'name': {'en-US': 'Collieglot'},
+                    'summary': {'en-US': 'Offline translator'},
+                    'description': {'en-US': 'Private offline translation'},
+                }}}}))
+            previous = feed.retained_artifacts.PreviousSite(
+                snap, {}, {'sha256': '0' * 64, 'bytes': 0}, None,
+                {'version_name': '0.2.0', 'version_code': 32, 'sha256': feed.sha256(apk),
+                 'path': 'fdroid/repo/org.collieglot.translator_32.apk'})
+            carried_apk, listing, tag = feed.carried_collieglot_inputs(previous, root / 'work')
+            self.assertEqual(carried_apk, apk)
+            self.assertEqual(tag, 'collieglot-v0.2.0')
+            self.assertEqual((listing / 'en-US/title.txt').read_text(), 'Collieglot')
+            self.assertEqual((listing / 'en-US/short_description.txt').read_text(), 'Offline translator')
+            self.assertEqual((listing / 'en-US/full_description.txt').read_text(), 'Private offline translation')
+            self.assertTrue((listing / 'en-US/images/icon.png').is_file())
+            self.assertTrue((listing / 'en-US/images/featureGraphic.png').is_file())
+            self.assertEqual({p.name for p in (listing / 'en-US/images/phoneScreenshots').iterdir()},
+                             {'01_translate.png'})
+
+    def test_feeds_workflow_propagates_collieglot_only_updates_safely(self):
+        workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/feeds.yml').read_text()
+        self.assertIn('COLLIEGLOT_REPO: 0cwa/Collieglot', workflow)
+        self.assertIn('collieglot_served.py --tag "$collieglot_latest"', workflow)
+        self.assertIn('--collieglot-receipt "$RUNNER_TEMP/collieglot-inputs.json"', workflow)
+        self.assertIn('expected_manifest=$(sha256sum "$RUNNER_TEMP/site/site-manifest.json"', workflow)
+        self.assertIn('[ "$served" = "$LATEST" ] && [ "$actual_manifest" = "$expected_manifest" ]', workflow)
+        self.assertGreaterEqual(workflow.count('set -o pipefail'), 2)
+        recheck = workflow.index('collieglot_inputs.py --verify-receipt "$RUNNER_TEMP/collieglot-inputs.json"')
+        deploy = workflow.index('python distribution/deploy_pages.py')
+        self.assertLess(recheck, deploy)
 
 
 if __name__=='__main__':unittest.main()
