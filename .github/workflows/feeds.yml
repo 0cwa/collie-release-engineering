@@ -42,6 +42,7 @@ concurrency:
   cancel-in-progress: false
 env:
   APP_REPO: 0cwa/collieim-android
+  COLLIEGLOT_REPO: 0cwa/Collieglot
   KEEP_RELEASES: ${{ vars.FEEDS_KEEP_RELEASES || '1' }}
 jobs:
   check:
@@ -49,6 +50,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       latest: ${{ steps.check.outputs.latest }}
+      collieglot_latest: ${{ steps.check.outputs.collieglot_latest }}
       deploy: ${{ steps.check.outputs.deploy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,10 +99,17 @@ jobs:
           test -z "$APPROVED_POLICY$APPROVED_INVENTORY"
           latest=$(gh api "repos/$APP_REPO/releases/latest" -q .tag_name)
           served=$(curl -fsS https://repo.collie.im/feed-state.json 2>/dev/null | jq -r .latest || echo none)
-          echo "Newest full release: $latest. Served: $served."
-          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          collieglot_latest=''
           glot_ok=true
-          python distribution/collieglot_served.py --work "$RUNNER_TEMP" || glot_ok=false
+          if collieglot_latest=$(gh api "repos/$COLLIEGLOT_REPO/releases/latest" -q .tag_name); then
+            python distribution/collieglot_served.py --tag "$collieglot_latest" --work "$RUNNER_TEMP" || glot_ok=false
+          else
+            echo "::warning::Could not query latest Collieglot release; carrying forward served Collieglot APK if another channel deploys."
+            collieglot_latest=''
+          fi
+          echo "Newest full release: $latest. Served: $served. Collieglot latest: ${collieglot_latest:-unavailable}."
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "collieglot_latest=$collieglot_latest" >> "$GITHUB_OUTPUT"
           if [ "$glot_ok" != true ] || [ "$latest" != "$served" ] || [ "$FORCE" = true ] || [ "$DRY_RUN" = true ] || [ "$PUBLISH_UNIFIED" = true ]; then echo deploy=true >> "$GITHUB_OUTPUT"; fi
 
   # No secrets here. Selects the newest TrailBlazer prerelease and, if the feed does not serve it,
@@ -165,6 +174,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       LATEST: ${{ needs.check.outputs.latest }}
+      COLLIEGLOT_LATEST: ${{ needs.check.outputs.collieglot_latest }}
       DRY_RUN: ${{ inputs.dry_run || false }}
       PUBLISH_UNIFIED: ${{ inputs.publish_unified || false }}
       MIGRATION_BETA_SHA256: ${{ inputs.migration_beta_sha256 }}
@@ -227,12 +237,35 @@ jobs:
         run: |
           python distribution/release_inputs.py native --plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
             --output "$RUNNER_TEMP/native"
-      - name: Stage the pinned Collieglot release and listing
-        if: env.WITHDRAW_STABLE_178204 != 'true'
+      - name: Stage the selected Collieglot full release and listing
+        if: env.WITHDRAW_STABLE_178204 != 'true' && env.COLLIEGLOT_LATEST != ''
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          python distribution/collieglot_inputs.py --apk "$RUNNER_TEMP/collieglot.apk" \
-            --fastlane "$RUNNER_TEMP/collieglot-metadata" --build-tools "$bt" > "$RUNNER_TEMP/collieglot-inputs.json"
+          if python distribution/collieglot_inputs.py --tag "$COLLIEGLOT_LATEST" \
+            --apk "$RUNNER_TEMP/collieglot.apk" --fastlane "$RUNNER_TEMP/collieglot-metadata" \
+            --build-tools "$bt" > "$RUNNER_TEMP/collieglot-inputs.json" && \
+            PYTHONPATH=distribution python - "$RUNNER_TEMP/previous-site" "$RUNNER_TEMP/deploy-baseline.json" "$RUNNER_TEMP/collieglot-inputs.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          import feed, retained_artifacts
+          prev = retained_artifacts.load_previous_site(
+              Path(sys.argv[1]), Path(sys.argv[2]), parse_inventory=feed._inventory_files, byte_limit=feed.SITE_LIMIT)
+          receipt = json.loads(Path(sys.argv[3]).read_text())
+          feed.verify_collieglot_transition(
+              prev.collieglot_release, receipt['version_code'], receipt['version_name'], receipt['sha256'], receipt['tag'])
+          PY
+          then
+            echo "COLLIEGLOT_STAGED=true" >> "$GITHUB_ENV"
+          else
+            rm -f "$RUNNER_TEMP/collieglot.apk" "$RUNNER_TEMP/collieglot-inputs.json"
+            rm -rf "$RUNNER_TEMP/collieglot-metadata"
+            served=$(curl -fsS https://repo.collie.im/feed-state.json 2>/dev/null | jq -r .latest || echo none)
+            if [ "$LATEST" = "$served" ] && [ "$BETA_CHANGED" != true ]; then
+              echo "::error::Collieglot staging failed and no other channel is updating."
+              exit 1
+            fi
+            echo "::warning::Collieglot $COLLIEGLOT_LATEST failed staging; carrying forward the previously served Collieglot APK so Stable/Beta updates proceed."
+          fi
       - name: Stage the verified Beta APK and its listing from the Beta tag
         if: env.WITHDRAW_STABLE_178204 != 'true' && env.BETA_CHANGED == 'true'
         run: |
@@ -268,6 +301,7 @@ jobs:
           FDROID_KEYSTORE_B64: ${{ secrets.FDROID_KEYSTORE_B64 }}
           FDROID_KEYSTORE_PASS: ${{ secrets.FDROID_KEYSTORE_PASS }}
         run: |
+          set -o pipefail
           umask 077
           base64 -d <<<"$FDROID_KEYSTORE_B64" > "$RUNNER_TEMP/repo.p12"
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -275,11 +309,14 @@ jobs:
           if [ -n "$MIGRATION_BETA_SHA256" ]; then
             migration=(--migration-beta-sha256 "$MIGRATION_BETA_SHA256")
           fi
+          collieglot=()
+          if [ "${COLLIEGLOT_STAGED:-}" = true ]; then
+            collieglot=(--collieglot-apk "$RUNNER_TEMP/collieglot.apk" --collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata" --collieglot-tag "$COLLIEGLOT_LATEST" --collieglot-receipt "$RUNNER_TEMP/collieglot-inputs.json")
+          fi
           python distribution/feed.py --site "$RUNNER_TEMP/site" --apks "$RUNNER_TEMP/apks" \
             --native "$RUNNER_TEMP/native" --native-plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
             --latest "$LATEST" --fastlane "$RUNNER_TEMP/app-metadata/fastlane/metadata/android" --keystore "$RUNNER_TEMP/repo.p12" --build-tools "$bt" \
-            ${BETA_ARGS} ${KEEP_NATIVE} "${migration[@]}" \
-            --collieglot-apk "$RUNNER_TEMP/collieglot.apk" --collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata" \
+            ${BETA_ARGS} ${KEEP_NATIVE} "${collieglot[@]}" "${migration[@]}" \
             --previous-site "$RUNNER_TEMP/previous-site" --previous-baseline "$RUNNER_TEMP/deploy-baseline.json" | tee "$RUNNER_TEMP/site-size.json"
           rm -f "$RUNNER_TEMP/repo.p12"
           rm -rf "$RUNNER_TEMP/fdroid-work"
@@ -316,7 +353,9 @@ jobs:
       # This pinned action leaves the exact uploaded tar at RUNNER_TEMP/artifact.tar.
       # Include its real headers/padding in the ceiling before any Pages deployment.
       - name: Enforce the complete Pages archive budget
-        run: python distribution/feed.py verify-uploaded-archive "$RUNNER_TEMP/artifact.tar" | tee "$RUNNER_TEMP/archive-size.json"
+        run: |
+          set -o pipefail
+          python distribution/feed.py verify-uploaded-archive "$RUNNER_TEMP/artifact.tar" | tee "$RUNNER_TEMP/archive-size.json"
       - name: Preserve repository-signed dry run evidence
         if: env.DRY_RUN == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -336,6 +375,9 @@ jobs:
           python distribution/feed.py verify-uploaded-archive "$RUNNER_TEMP/artifact.tar" > "$RUNNER_TEMP/withdrawal-evidence/archive-size.json"
           jq -e '.pages_archive_bytes == 605112320' "$RUNNER_TEMP/withdrawal-evidence/archive-size.json"
           sha256sum "$RUNNER_TEMP/artifact.tar" > "$RUNNER_TEMP/withdrawal-evidence/archive-sha256.txt"
+      - name: Recheck staged Collieglot release before deployment
+        if: env.DRY_RUN != 'true' && env.WITHDRAW_STABLE_178204 != 'true' && env.COLLIEGLOT_STAGED == 'true'
+        run: python distribution/collieglot_inputs.py --verify-receipt "$RUNNER_TEMP/collieglot-inputs.json"
       # The stock deploy-pages action gives up after 10 minutes and cancels the deployment; a site
       # with the native libraries and an APK needs longer, so poll the Pages API for up to 30.
       - name: Deploy and poll until success or the deadline
@@ -347,12 +389,16 @@ jobs:
       - name: Read back the deployed site
         if: env.DRY_RUN != 'true' && env.WITHDRAW_STABLE_178204 != 'true'
         run: |
+          expected_manifest=$(sha256sum "$RUNNER_TEMP/site/site-manifest.json" | cut -d ' ' -f 1)
+          actual_manifest=''
+          served=''
           for _ in $(seq 20); do
             served=$(curl -fsS -H 'Cache-Control: no-cache' "https://repo.collie.im/feed-state.json?$(date +%s)" | jq -r .latest || true)
-            [ "$served" = "$LATEST" ] && break
+            actual_manifest=$(curl -fsS -H 'Cache-Control: no-cache' "https://repo.collie.im/site-manifest.json?$(date +%s)" | sha256sum | cut -d ' ' -f 1 || true)
+            [ "$served" = "$LATEST" ] && [ "$actual_manifest" = "$expected_manifest" ] && break
             sleep 30
           done
-          [ "$served" = "$LATEST" ] || { echo "::error::repo.collie.im still serves $served"; exit 1; }
+          [ "$served" = "$LATEST" ] && [ "$actual_manifest" = "$expected_manifest" ] || { echo "::error::repo.collie.im still serves $served ($actual_manifest != $expected_manifest)"; exit 1; }
           curl -fsSI https://repo.collie.im/fdroid/repo/index-v1.jar >/dev/null
           python distribution/feed.py --site "$RUNNER_TEMP/site" --verify-live-site
           jq -r '.files[] | .url + " " + .sha256' "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" | head -2 | while read -r url sum; do
