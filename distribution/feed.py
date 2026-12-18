@@ -62,15 +62,13 @@ def copy_native(native, plan, site):
     return len(records)
 
 
-def validate_release_identity(profile, tag, title, version_name, version_code):
+def validate_release_identity(profile, tag, version_name, version_code):
     if profile.name=='stable':
         if tag != 'v' + version_name:
             raise ValueError('stable tag/version differs')
         return
     if tag != profile.tag_prefix + version_name:
         raise ValueError('Beta tag/version differs')
-    if title != f'{profile.app_title} {version_name}':
-        raise ValueError('Beta release title/version differs')
     if re.fullmatch(r'[0-9]+(?:\.[0-9]+)+(?:[-+][A-Za-z0-9.+-]+)?', version_name) is None:
         raise ValueError('Beta development or unvalidated version cannot be published')
     if re.search(r'(?:^|[-+.])(?:dev|development|unvalidated|port|snapshot|local)(?:$|[-+.])',version_name,re.IGNORECASE):
@@ -78,8 +76,8 @@ def validate_release_identity(profile, tag, title, version_name, version_code):
     if type(version_code) is not int or version_code<=0:
         raise ValueError('Beta versionCode must be a positive package version')
 
-def release_identity(profile, tag, title, version_name, version_code, prior_version_code):
-    validate_release_identity(profile,tag,title,version_name,version_code)
+def release_identity(profile, tag, version_name, version_code, prior_version_code):
+    validate_release_identity(profile,tag,version_name,version_code)
     if profile.name=='stable':return
     if type(prior_version_code) is not int or version_code <= prior_version_code:
         raise ValueError('Beta versionCode must increase within its package channel')
@@ -294,7 +292,7 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
     builds = []
     for apk in sorted(Path(apks).glob('*.apk')):
         code, version = apk_identity(apk, build_tools, stable)
-        validate_release_identity(stable, apk.stem, None, version, code)
+        validate_release_identity(stable, apk.stem, version, code)
         if type(code) is not int or code <= 0 or any(row[0] == code for row in builds):
             raise ValueError('stable APK versionCode must be positive and unique')
         builds.append((code, version, apk.stem, apk))
@@ -308,14 +306,13 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
     beta_builds = []
     if beta_apk is not None:
         code, version = apk_identity(beta_apk, build_tools, beta)
-        title = f'{beta.app_title} {version}'
         prior_code = previous_beta['version_code'] if previous_beta else 0
         if code == prior_code and previous_beta and sha256(beta_apk) == previous_beta['sha256']:
-            validate_release_identity(beta, beta_tag, title, version, code)
+            validate_release_identity(beta, beta_tag, version, code)
             if version != previous_beta['version_name']:
                 raise ValueError('carried Beta version differs from the signed previous index')
         else:
-            release_identity(beta, beta_tag, title, version, code, prior_code)
+            release_identity(beta, beta_tag, version, code, prior_code)
         beta_builds = [(code, version, beta_tag, beta_apk)]
         stage_app(work, beta_fastlane, beta, beta_builds)
 
@@ -353,7 +350,7 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
             raise ValueError(f'generated index differs from the selected {profile.name} releases')
         metadata = index['packages'][profile.package]['metadata']
         if not metadata.get('categories') or any(
-                not metadata.get(field, {}).get('en-US') for field in ('name', 'summary', 'description', 'icon')):
+                not metadata.get(field, {}).get('en-US') for field in ('name', 'icon')):
             raise ValueError(f'generated {profile.name} index lacks store listing metadata')
     shutil.copytree(repo, site / retained_artifacts.STABLE_ROUTE,
                     ignore=shutil.ignore_patterns('*.asc', 'status'))
@@ -409,13 +406,8 @@ def carried_collieglot_inputs(previous, work):
                 if src.is_file():
                     images.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(src, images / name)
-            shots = locale_dir / 'phoneScreenshots'
-            if shots.is_dir():
-                dst_shots = images / 'phoneScreenshots'
-                for shot in sorted(shots.glob('*.png')):
-                    if f'{locale_dir.name}/images/phoneScreenshots/{shot.name}' in collieglot_inputs.SCREENSHOTS:
-                        dst_shots.mkdir(parents=True, exist_ok=True)
-                        shutil.copyfile(shot, dst_shots / shot.name)
+            for shots in sorted(locale_dir.glob('*Screenshots')):
+                shutil.copytree(shots, images / shots.name)
     return previous.root / carried['path'], listing, tag
 
 

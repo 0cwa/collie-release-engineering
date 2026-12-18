@@ -123,7 +123,9 @@ class BetaInputTests(unittest.TestCase):
 
     def test_published_release_must_be_an_immutable_prerelease_with_one_beta_apk(self):
         self.assertEqual(beta.beta_release(release())['version_name'], VERSION)
-        for change in ({'prerelease': False}, {'immutable': False}, {'draft': True}, {'name': 'Collie ' + VERSION},
+        # The signed tag names the version; the title is prose.
+        self.assertEqual(beta.beta_release(release(name='Any title'))['version_name'], VERSION)
+        for change in ({'prerelease': False}, {'immutable': False}, {'draft': True},
                        {'tag_name': 'v8.36.3-1-beta1'}, {'assets': []},
                        {'assets': release()['assets'] * 2}):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -258,7 +260,7 @@ class BetaInputTests(unittest.TestCase):
             beta.main()
         self.assertTrue(json.loads(out.getvalue())['changed'])
         with self.assertRaisesRegex(ValueError, 'must increase'):
-            feed.release_identity(channels.BETA, TAG, 'Collie TrailBlazer Beta ' + VERSION, VERSION, 178201, 178201)
+            feed.release_identity(channels.BETA, TAG, VERSION, 178201, 178201)
 
     def test_native_plan_of_the_beta_tag_is_exported_from_its_commit_only(self):
         plan = json.dumps({'files': [{'path': 'im/collie/x/1/x-1.pom', 'bytes': 4, 'sha256': 'a' * 64,
@@ -328,9 +330,9 @@ class BetaRouteRebuildTests(unittest.TestCase):
         self.assertIn('inputs.force', workflow[:workflow.index('\n  beta:\n')])
         deploy_job = workflow[workflow.index('\n  deploy:\n'):]
         self.assertIn('beta_inputs.py stage --tag "$BETA_TAG" --sha256 "$BETA_SHA256"', deploy_job)
-        self.assertIn('${BETA_ARGS} ${KEEP_NATIVE}', deploy_job)
+        self.assertIn('build ${BETA_ARGS:-}', deploy_job)
         self.assertIn('beta_inputs.py native-plan --tag "$BETA_TAG"', deploy_job)
-        self.assertIn('${KEEP_NATIVE}', deploy_job)
+        self.assertIn('--keep-native-plan $RUNNER_TEMP/beta-native-plan.json', deploy_job)
 
     def test_pr_preview_only_verifies_a_new_beta_candidate(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/feeds-dry-run.yml').read_text()

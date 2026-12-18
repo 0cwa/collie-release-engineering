@@ -154,7 +154,6 @@ class CollieglotInputsTest(unittest.TestCase):
             return ref if '/git/ref/' in endpoint else release
         class Reader:
             gallery = frozenset()
-            directory_image = False
             def __init__(self, _): pass
             def root_tree(self, actual):
                 self.asserted_commit = actual
@@ -171,9 +170,6 @@ class CollieglotInputsTest(unittest.TestCase):
                         'en-US/images/phoneScreenshots/large.png': {'type': 'blob', 'mode': '100644', 'size': 9999999}}
                 entries.update({name: {'type': 'blob', 'mode': '100644', 'size': 9}
                                 for name in self.gallery})
-                if self.directory_image:
-                    entries['en-US/images/phoneScreenshots/03_model_setup.png'] = {
-                        'type': 'tree', 'mode': '040000', 'size': 0}
                 return entries
             def blob(self, entry): return b'hello' if entry['size'] == 5 else b'\x89PNG\r\n\x1a\nX'
         identity = {'package': channels.COLLIEGLOT.package, 'version_code': 42,
@@ -193,27 +189,15 @@ class CollieglotInputsTest(unittest.TestCase):
             self.assertTrue((root/'listing/en-US/images/featureGraphic.png').exists())
             self.assertFalse((root/'listing/en-US/images/phoneScreenshots').exists())
             self.assertEqual((root/'listing/en-US/images/icon.png').read_bytes(), b'\x89PNG\r\n\x1a\nX')
-            Reader.gallery = subject.SCREENSHOTS
-            with patch.object(subject, 'MetadataReader', Reader), \
-                    patch.object(subject.inputs, 'apk_identity', return_value=identity):
-                subject.stage(root/'gallery.apk', root/'gallery', root, tag='collieglot-v0.3.0', api=api,
-                              download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
-            gallery = root/'gallery/en-US/images/phoneScreenshots'
-            self.assertEqual({p.name for p in gallery.iterdir()},
-                             {'01_translate.png', '02_result.png', '03_model_setup.png'})
-            Reader.gallery = frozenset({next(iter(subject.SCREENSHOTS))})
-            with patch.object(subject, 'MetadataReader', Reader), \
-                    patch.object(subject.inputs, 'apk_identity', return_value=identity), \
-                    self.assertRaisesRegex(ValueError, 'all three reviewed images'):
-                subject.stage(root/'partial.apk', root/'partial', root, api=api,
-                              download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
-            Reader.gallery = subject.SCREENSHOTS
-            Reader.directory_image = True
-            with patch.object(subject, 'MetadataReader', Reader), \
-                    patch.object(subject.inputs, 'apk_identity', return_value=identity), \
-                    self.assertRaises(ValueError):
-                subject.stage(root/'directory.apk', root/'directory', root, api=api,
-                              download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
+            # Any set of screenshots is published; the oversized one above is left out.
+            for names in ({'01_translate.png', '02_result.png'}, {'a_new_screen.png'}):
+                Reader.gallery = frozenset('en-US/images/phoneScreenshots/' + name for name in names)
+                out = root/('gallery' + str(len(names)))
+                with patch.object(subject, 'MetadataReader', Reader), \
+                        patch.object(subject.inputs, 'apk_identity', return_value=identity):
+                    subject.stage(root/(out.name + '.apk'), out, root, tag='collieglot-v0.3.0', api=api,
+                                  download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
+                self.assertEqual({p.name for p in (out/'en-US/images/phoneScreenshots').iterdir()}, names)
 
 
 if __name__ == '__main__':

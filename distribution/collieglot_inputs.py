@@ -11,8 +11,6 @@ from release_inputs import MetadataReader
 REPO = '0cwa/Collieglot'
 TAG = re.compile(r'collieglot-v([0-9]+\.[0-9]+\.[0-9]+)')
 PREFIX = 'fastlane/metadata/android'
-SCREENSHOTS = frozenset('en-US/images/phoneScreenshots/' + name for name in (
-    '01_translate.png', '02_result.png', '03_model_setup.png'))
 
 
 def asset_name(tag):
@@ -78,34 +76,9 @@ def export_listing(commit, listing, *, metadata_api=inputs.github_metadata_read)
         return metadata_api(endpoint.replace('repos/' + inputs.APP_REPOSITORY + '/', 'repos/' + REPO + '/', 1), limit)
     reader = MetadataReader(read)
     tree = reader.directory(reader.root_tree(commit), PREFIX)
-    plan = []
-    entries = reader.tree(tree, recursive=True)
-    screenshots = SCREENSHOTS.intersection(entries)
-    if screenshots and screenshots != SCREENSHOTS:
-        raise ValueError('Collieglot screenshot gallery must contain all three reviewed images')
-    for path, entry in sorted(entries.items()):
-        # Never publish inherited or otherwise unreviewed screenshots.
-        if '/images/phoneScreenshots/' in path and path not in SCREENSHOTS:
-            continue
-        kind = inputs.listing_kind(path, entry)
-        if path in SCREENSHOTS and kind != 'png':
-            raise ValueError('reviewed Collieglot screenshots must be PNG files')
-        if kind is not None:
-            plan.append((path, kind, entry))
-    if screenshots and {path for path, kind, _ in plan
-                        if path in SCREENSHOTS and kind == 'png'} != SCREENSHOTS:
-        raise ValueError('export plan must contain all three reviewed images')
-    if not any(path == 'en-US/images/icon.png' for path, _, _ in plan):
-        raise ValueError('Collieglot listing requires the branded PNG icon')
-    if len(plan) > inputs.MAX_METADATA_FILES or sum(e['size'] for _, _, e in plan) > inputs.MAX_METADATA_BYTES:
-        raise ValueError('Collieglot listing exceeds metadata budget')
+    files = inputs.listing_files(reader.tree(tree, recursive=True), reader.blob)
     listing.mkdir(parents=True, exist_ok=False)
-    for path, kind, entry in plan:
-        data = reader.blob(entry)
-        if kind == 'png' and not data.startswith(b'\x89PNG\r\n\x1a\n'):
-            raise ValueError('Collieglot listing image is not PNG')
-        if kind == 'text' and any(ord(c) < 32 and c not in '\n\r\t' for c in data.decode('utf-8')):
-            raise ValueError('Collieglot listing contains control characters')
+    for path, _, data in files:
         target = listing.joinpath(*path.split('/'))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)

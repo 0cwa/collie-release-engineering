@@ -49,8 +49,6 @@ def beta_release(value):
     if match is None:
         raise ValueError('TrailBlazer release tag differs from the channel contract')
     version = match[1]
-    if value.get('name') != f'{PROFILE.app_title} {version}':
-        raise ValueError('TrailBlazer release title differs from its tag')
     assets = value.get('assets')
     if not isinstance(assets, list):
         raise ValueError('release assets are unavailable')
@@ -298,24 +296,8 @@ def export_metadata(receipt, destination, *, api=release_inputs.github_metadata_
     commit = receipt['source_commit']
     reader = release_inputs.MetadataReader(api)
     tree = reader.directory(reader.root_tree(commit), METADATA_PREFIX)
-    plan = []
-    for path, entry in sorted(reader.tree(tree, recursive=True).items()):
-        kind = release_inputs.listing_kind(path, entry)
-        if kind is not None:
-            plan.append((path, kind, entry))
-    if not any(path == 'en-US/images/icon.png' for path, _, _ in plan):
-        raise ValueError('Beta listing requires the en-US PNG icon')
-    if (len(plan) > release_inputs.MAX_METADATA_FILES or
-            sum(entry['size'] for _, _, entry in plan) > release_inputs.MAX_METADATA_BYTES):
-        raise ValueError('metadata file count or aggregate byte budget exceeded')
-    verified = []
-    for path, kind, entry in plan:
-        data = reader.blob(entry)
-        if kind == 'png' and not data.startswith(b'\x89PNG\r\n\x1a\n'):
-            raise ValueError('Fastlane image is not PNG data')
-        if kind == 'text' and any(ord(c) < 32 and c not in '\n\r\t' for c in data.decode('utf-8')):
-            raise ValueError('Fastlane text contains control characters')
-        verified.append((path, data))
+    verified = [(path, data) for path, _, data in
+                release_inputs.listing_files(reader.tree(tree, recursive=True), reader.blob)]
     destination.mkdir(mode=0o700)
     for path, data in verified:
         target = destination.joinpath(*path.split('/'))
