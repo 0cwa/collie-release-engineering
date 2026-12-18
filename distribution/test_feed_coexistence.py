@@ -188,7 +188,7 @@ class FeedCoexistenceTests(unittest.TestCase):
             (assets / 'icon.png').write_bytes(b'\x89PNG\r\n\x1a\nicon')
             (assets / 'featureGraphic.png').write_bytes(b'\x89PNG\r\n\x1a\nfeat')
             (shots / '01_translate.png').write_bytes(b'\x89PNG\r\n\x1a\n1')
-            (shots / 'unreviewed.png').write_bytes(b'\x89PNG\r\n\x1a\nbad')
+            (shots / 'new_screen.jpg').write_bytes(b'\xff\xd8\xffnew')
             (repo / 'index-v2.json').write_text(json.dumps({'packages': {'org.collieglot.translator': {
                 'metadata': {
                     'name': {'en-US': 'Collieglot'},
@@ -208,7 +208,7 @@ class FeedCoexistenceTests(unittest.TestCase):
             self.assertTrue((listing / 'en-US/images/icon.png').is_file())
             self.assertTrue((listing / 'en-US/images/featureGraphic.png').is_file())
             self.assertEqual({p.name for p in (listing / 'en-US/images/phoneScreenshots').iterdir()},
-                             {'01_translate.png'})
+                             {'01_translate.png', 'new_screen.jpg'})
 
     def test_feeds_workflow_propagates_collieglot_only_updates_safely(self):
         workflow=(Path(__file__).resolve().parents[1]/'.github/workflows/feeds.yml').read_text()
@@ -216,7 +216,7 @@ class FeedCoexistenceTests(unittest.TestCase):
         self.assertIn('collieglot_served.py --tag "$collieglot_latest"', workflow)
         self.assertIn('--collieglot-receipt "$RUNNER_TEMP/collieglot-inputs.json"', workflow)
         self.assertIn('expected_manifest=$(sha256sum "$RUNNER_TEMP/site/site-manifest.json"', workflow)
-        self.assertIn('[ "$served" = "$LATEST" ] && [ "$actual_manifest" = "$expected_manifest" ]', workflow)
+        self.assertIn('[ "$served" = "$STABLE_TAG" ] && [ "$actual_manifest" = "$expected_manifest" ]', workflow)
         self.assertGreaterEqual(workflow.count('set -o pipefail'), 2)
         recheck = workflow.index('collieglot_inputs.py --verify-receipt "$RUNNER_TEMP/collieglot-inputs.json"')
         deploy = workflow.index('python distribution/deploy_pages.py')

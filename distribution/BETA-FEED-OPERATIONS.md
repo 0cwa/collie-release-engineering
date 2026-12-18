@@ -13,7 +13,7 @@ The `beta` job holds no secrets. It runs `distribution/beta_inputs.py` and
 TrailBlazer release, requires all of this:
 
 - The newest published `trailblazer-v<version>` release (drafts are ignored) is a
-  prerelease, is immutable, is titled `Collie TrailBlazer Beta <version>` and has
+  prerelease, is immutable and has
   exactly one `trailblazer-beta.apk` whose GitHub SHA-256 matches the downloaded bytes.
   `0cwa/collieim-android` has immutable releases enabled, so a published
   release's tag and assets cannot change afterwards.
@@ -39,8 +39,10 @@ When there is no new verified Beta, the builder carries forward the exact APK
 from the frozen signed index and checks its digest against the immutable GitHub
 release. This works after the original CI build artifact expires.
 
-A failed Beta check never blocks a Stable update; the run shows the failure and the
-next scheduled run tries again.
+A Beta that fails its checks, staging or build never blocks a Stable update, and a Stable
+release that cannot be staged never blocks a Beta update: the served release of the failing
+edition stays, the run shows the failure, and the next scheduled run tries again. Store
+listing files the feed cannot publish are left out with a warning.
 
 ## Releasing a Beta
 

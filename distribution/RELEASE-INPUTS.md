@@ -44,19 +44,20 @@ The exporter follows each exact commit to its root tree, walks only to
 `fastlane/metadata/android` and the source's `build-inputs` tree, and checks every
 returned object identity. It reconstructs the selected Git tree hashes and checks
 each decoded blob's Git hash and size before creating any output files. A
-truncated tree, duplicate/unsafe path, missing parent, changed object, symlink,
-submodule, or executable mode aborts the export. Only regular `100644` metadata
-files are accepted; exported files have ordinary non-executable permissions.
+truncated tree, duplicate/unsafe path, missing parent or changed object aborts the
+export. Symlinks and submodules are left out; exported files have ordinary
+non-executable permissions.
 
 The Fastlane allowlist covers locale-specific `title.txt`,
 `short_description.txt`, `full_description.txt`, numeric changelog files,
-`images/icon.png`, `images/featureGraphic.png`, and numeric PNG files under
-`images/phoneScreenshots`. Locale names use a bounded language/region form.
-`en-US/images/icon.png` is required by the feed builder. Every allowed screenshot
-is retained, including all nine screenshots in the historical listing below.
-Texts must be UTF-8 without control characters other than whitespace, and PNG
-files must carry the PNG signature. Other formats or Fastlane paths need a
-reviewed allowlist change instead of silently adding new input types.
+`images/icon.png`, `images/featureGraphic.png`, and PNG or JPG files under
+`images/phoneScreenshots`, `images/sevenInchScreenshots` and
+`images/tenInchScreenshots`. Locale names use a bounded language/region form.
+Texts must be UTF-8 without control characters other than whitespace, and images
+must carry their format's signature and be at most 2 MiB. Any other file is left
+out with a workflow warning: store artwork never holds back an app update. Only
+`en-US/images/icon.png` is required. The same rules apply to Stable, TrailBlazer
+Beta and Collieglot.
 
 Metadata limits are 256 exported files and 16 MiB decoded in total, 64 KiB per
 text/native JSON file, 2 MiB per PNG, and 2,048 entries per tree response. Git API

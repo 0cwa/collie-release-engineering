@@ -69,14 +69,13 @@ class ChannelProfileTest(unittest.TestCase):
             channels.require_apk_trusted(unconfigured)
         channels.require_trusted(channels.STABLE)
 
-    def test_beta_release_identity_binds_title_tag_version_and_monotonic_code(self):
+    def test_beta_release_identity_binds_tag_version_and_monotonic_code(self):
         profile=channels.BETA
-        feed.release_identity(profile,'trailblazer-v8.36.0','Collie TrailBlazer Beta 8.36.0','8.36.0',200,199)
+        feed.release_identity(profile,'trailblazer-v8.36.0','8.36.0',200,199)
         for values, message in [
-            (('trailblazer-v8.36.0','Collie TrailBlazer Beta 8.36.1','8.36.0',200,199),'title'),
-            (('v8.36.0','Collie TrailBlazer Beta 8.36.0','8.36.0',200,199),'tag'),
-            (('trailblazer-v8.36.0-dev','Collie TrailBlazer Beta 8.36.0-dev','8.36.0-dev',200,199),'development'),
-            (('trailblazer-v8.36.0','Collie TrailBlazer Beta 8.36.0','8.36.0',199,199),'increase'),
+            (('v8.36.0','8.36.0',200,199),'tag'),
+            (('trailblazer-v8.36.0-dev','8.36.0-dev',200,199),'development'),
+            (('trailblazer-v8.36.0','8.36.0',199,199),'increase'),
         ]:
             with self.subTest(message=message), self.assertRaisesRegex(ValueError,message):
                 feed.release_identity(profile,*values)

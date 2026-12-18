@@ -16,6 +16,7 @@ import re
 import stat
 import struct
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import urllib.request
 from urllib.parse import urlparse
@@ -443,22 +444,62 @@ class MetadataReader:
         return data
 
 
+LISTING_IMAGE = re.compile(r'images/(?:icon|featureGraphic)\.png|'
+                           r'images/(?:phone|sevenInch|tenInch)Screenshots/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:png|jpg)')
+LISTING_TEXT = re.compile(r'(?:title|short_description|full_description|changelogs/[0-9]+)\.txt')
+IMAGE_MAGIC = {'png': b'\x89PNG\r\n\x1a\n', 'jpg': b'\xff\xd8\xff'}
+
+
 def listing_kind(path, entry):
-    parts = path.split('/')
-    if not LOCALE.fullmatch(parts[0]):
-        raise ValueError('unreviewed Fastlane locale or path')
-    tail = '/'.join(parts[1:])
-    if entry['type'] == 'tree' and entry['mode'] == '040000':
-        if tail in ('', 'changelogs', 'images', 'images/phoneScreenshots'):
-            return None
-    elif entry['type'] == 'blob' and entry['mode'] == '100644':
-        if tail in ('title.txt', 'short_description.txt', 'full_description.txt') or re.fullmatch(r'changelogs/[0-9]+\.txt', tail):
-            if entry['size'] <= MAX_TEXT_BYTES:
-                return 'text'
-        if tail in ('images/icon.png', 'images/featureGraphic.png') or re.fullmatch(r'images/phoneScreenshots/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.png', tail):
-            if 0 < entry['size'] <= MAX_PNG_BYTES:
-                return 'png'
-    raise ValueError('unreviewed Fastlane path, mode or file size: ' + path)
+    """'text', 'png' or 'jpg' for a listing file the feed publishes, else None."""
+    locale, _, tail = path.partition('/')
+    if not LOCALE.fullmatch(locale) or entry['type'] != 'blob' or entry['mode'] not in ('100644', '100755'):
+        return None
+    if LISTING_TEXT.fullmatch(tail):
+        return 'text' if entry['size'] <= MAX_TEXT_BYTES else None
+    if LISTING_IMAGE.fullmatch(tail):
+        return tail.rpartition('.')[2] if 0 < entry['size'] <= MAX_PNG_BYTES else None
+    return None
+
+
+def listing_files(entries, read):
+    """Return (path, entry, data) for the publishable files of one Fastlane listing.
+
+    Store artwork must not hold back an app update, so anything else is left out with a warning.
+    Only the en-US icon is required: F-Droid needs one for the package.
+    """
+    def skip(path):
+        print(f'::warning::Left out of the store listing (unsupported name, type, size or content): {path}',
+              file=sys.stderr)
+
+    plan = []
+    for path, entry in sorted(entries.items()):
+        kind = listing_kind(path, entry)
+        if kind is not None:
+            plan.append((path, kind, entry))
+        elif entry['type'] != 'tree':
+            skip(path)
+    if len(plan) > MAX_METADATA_FILES or sum(entry['size'] for _, _, entry in plan) > MAX_METADATA_BYTES:
+        raise ValueError('metadata file count or aggregate byte budget exceeded')
+    files = []
+    for path, kind, entry in plan:
+        data = read(entry)
+        if publishable(kind, data):
+            files.append((path, entry, data))
+        else:
+            skip(path)
+    if not any(path == 'en-US/images/icon.png' for path, _, _ in files):
+        raise ValueError('listing requires the en-US PNG icon')
+    return files
+
+
+def publishable(kind, data):
+    if kind != 'text':
+        return data.startswith(IMAGE_MAGIC[kind])
+    try:
+        return not any(ord(char) < 32 and char not in '\n\r\t' for char in data.decode('utf-8'))
+    except UnicodeDecodeError:
+        return False
 
 
 def metadata_sources(receipt):
@@ -488,36 +529,19 @@ def export_metadata(receipt, destination, *, api=github_metadata_read):
     source_tree = reader.root_tree(source)
     listing_tree = reader.root_tree(listing)
     fastlane_tree = reader.directory(listing_tree, METADATA_PREFIX)
-    entries = reader.tree(fastlane_tree, recursive=True)
-    plan = []
-    for path, entry in sorted(entries.items()):
-        kind = listing_kind(path, entry)
-        if kind is not None:
-            plan.append((METADATA_PREFIX + '/' + path, listing, kind, entry))
-    if not any(path == METADATA_PREFIX + '/en-US/images/icon.png' for path, *_ in plan):
-        raise ValueError('Fastlane requires the en-US PNG repository icon')
+    files = [(METADATA_PREFIX + '/' + path, listing, entry, data)
+             for path, entry, data in listing_files(reader.tree(fastlane_tree, recursive=True), reader.blob)]
     native_tree = reader.directory(source_tree, 'build-inputs')
     native = reader.tree(native_tree).get('native-artifacts.json')
     if (native is None or native['type'] != 'blob' or native['mode'] != '100644'
             or not 0 < native['size'] <= MAX_TEXT_BYTES):
         raise ValueError('exact source native plan must be a bounded regular JSON file')
-    plan.append((NATIVE_PLAN, source, 'json', native))
-    if len(plan) > MAX_METADATA_FILES or sum(entry['size'] for _, _, _, entry in plan) > MAX_METADATA_BYTES:
-        raise ValueError('metadata file count or aggregate byte budget exceeded')
-    verified = []
-    for path, commit, kind, entry in plan:
-        data = reader.blob(entry)
-        if kind == 'png':
-            if not data.startswith(b'\x89PNG\r\n\x1a\n'):
-                raise ValueError('Fastlane image is not PNG data')
-        elif kind == 'json':
-            native_records(json.loads(data, object_pairs_hook=unique_properties))
-        else:
-            text = data.decode('utf-8')
-            if any(ord(char) < 32 and char not in '\n\r\t' for char in text):
-                raise ValueError('Fastlane text contains control characters')
-        verified.append((path, data, {'path': path, 'source_commit': commit, 'git_blob': entry['sha'],
-                                    'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}))
+    data = reader.blob(native)
+    native_records(json.loads(data, object_pairs_hook=unique_properties))
+    files.append((NATIVE_PLAN, source, native, data))
+    verified = [(path, data, {'path': path, 'source_commit': commit, 'git_blob': entry['sha'],
+                              'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+                for path, commit, entry, data in files]
     # Every input is verified before any file is exported. The fresh directory
     # contains only ordinary non-executable files, never source-controlled modes.
     destination.mkdir(mode=0o700)

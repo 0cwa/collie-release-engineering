@@ -167,6 +167,8 @@ jobs:
       deployments: write
       pages: write
       id-token: write
+    outputs:
+      held: ${{ steps.held.outputs.held }}
     environment:
       name: github-pages
       deployment: ${{ inputs.dry_run != true }}
@@ -179,6 +181,7 @@ jobs:
       PUBLISH_UNIFIED: ${{ inputs.publish_unified || false }}
       MIGRATION_BETA_SHA256: ${{ inputs.migration_beta_sha256 }}
       BETA_CHANGED: ${{ needs.beta.result == 'success' && needs.beta.outputs.changed == 'true' }}
+      OTHER_UPDATE: ${{ needs.check.outputs.deploy == 'true' }}
       BETA_TAG: ${{ needs.beta.outputs.tag }}
       BETA_SHA256: ${{ needs.beta.outputs.sha256 }}
       BETA_SOURCE: ${{ needs.beta.outputs.source_commit }}
@@ -221,22 +224,31 @@ jobs:
             echo "::error::The approved migration APK must be the newly verified TrailBlazer release."
             exit 1
           fi
-      - name: Stage the selected immutable release and optional regular history
+      # Stable and Beta do not wait for each other: if one cannot be staged while the other has an
+      # update, its served release stays and the "held" job fails so the problem is still visible.
+      - name: Stage the Stable release, its listing and its native inputs
         if: env.WITHDRAW_STABLE_178204 != 'true'
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          python distribution/release_inputs.py releases --latest "$LATEST" --keep "$KEEP_RELEASES" \
-            --apks "$RUNNER_TEMP/apks" --receipt "$RUNNER_TEMP/release-inputs.json" --build-tools "$bt"
-      - name: Export immutable listing and native metadata through the Git data API
-        if: env.WITHDRAW_STABLE_178204 != 'true'
-        run: |
-          python distribution/release_inputs.py metadata --receipt "$RUNNER_TEMP/release-inputs.json" \
-            --output "$RUNNER_TEMP/app-metadata" --evidence "$RUNNER_TEMP/metadata-inputs.json"
-      - name: Fetch and verify the release's pinned native inputs
-        if: env.WITHDRAW_STABLE_178204 != 'true'
-        run: |
-          python distribution/release_inputs.py native --plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
-            --output "$RUNNER_TEMP/native"
+          stage() {
+            rm -rf "$RUNNER_TEMP"/{apks,app-metadata,native,release-inputs.json,metadata-inputs.json}
+            python distribution/release_inputs.py releases --latest "$1" --keep "$KEEP_RELEASES" \
+              --apks "$RUNNER_TEMP/apks" --receipt "$RUNNER_TEMP/release-inputs.json" --build-tools "$bt" &&
+            python distribution/release_inputs.py metadata --receipt "$RUNNER_TEMP/release-inputs.json" \
+              --output "$RUNNER_TEMP/app-metadata" --evidence "$RUNNER_TEMP/metadata-inputs.json" &&
+            python distribution/release_inputs.py native --plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
+              --output "$RUNNER_TEMP/native"
+          }
+          served=$(jq -r .latest "$RUNNER_TEMP/previous-site/feed-state.json")
+          tag=$LATEST
+          if ! stage "$LATEST"; then
+            if [ "$BETA_CHANGED" != true ] || [ "$served" = "$LATEST" ]; then exit 1; fi
+            echo "::warning::Stable $LATEST could not be staged; keeping $served so the Beta update proceeds."
+            stage "$served"
+            tag=$served
+            echo "HELD=Stable $LATEST" >> "$GITHUB_ENV"
+          fi
+          echo "STABLE_TAG=$tag" >> "$GITHUB_ENV"
       - name: Stage the selected Collieglot full release and listing
         if: env.WITHDRAW_STABLE_178204 != 'true' && env.COLLIEGLOT_LATEST != ''
         run: |
@@ -266,21 +278,23 @@ jobs:
             fi
             echo "::warning::Collieglot $COLLIEGLOT_LATEST failed staging; carrying forward the previously served Collieglot APK so Stable/Beta updates proceed."
           fi
-      - name: Stage the verified Beta APK and its listing from the Beta tag
+      - name: Stage the verified Beta APK, its listing and its native plan from the Beta tag
         if: env.WITHDRAW_STABLE_178204 != 'true' && env.BETA_CHANGED == 'true'
         run: |
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          python distribution/beta_inputs.py stage --tag "$BETA_TAG" --sha256 "$BETA_SHA256" --source-commit "$BETA_SOURCE" \
-            --apks "$RUNNER_TEMP/beta-apks" --receipt "$RUNNER_TEMP/beta-inputs.json" --build-tools "$bt"
-          python distribution/beta_inputs.py metadata --receipt "$RUNNER_TEMP/beta-inputs.json" \
-            --output "$RUNNER_TEMP/beta-metadata" --evidence "$RUNNER_TEMP/beta-metadata-inputs.json"
-          echo "BETA_ARGS=--beta-apks $RUNNER_TEMP/beta-apks --beta-fastlane $RUNNER_TEMP/beta-metadata --beta-tag $BETA_TAG" >> "$GITHUB_ENV"
-      - name: Keep the native files of the new Beta
-        if: env.WITHDRAW_STABLE_178204 != 'true' && env.BETA_CHANGED == 'true'
-        run: |
-          python distribution/beta_inputs.py native-plan --tag "$BETA_TAG" --output "$RUNNER_TEMP/beta-native-plan.json" > "$RUNNER_TEMP/beta-native.json"
-          cat "$RUNNER_TEMP/beta-native.json"
-          if [ -f "$RUNNER_TEMP/beta-native-plan.json" ]; then echo "KEEP_NATIVE=--keep-native-plan $RUNNER_TEMP/beta-native-plan.json" >> "$GITHUB_ENV"; fi
+          if python distribution/beta_inputs.py stage --tag "$BETA_TAG" --sha256 "$BETA_SHA256" --source-commit "$BETA_SOURCE" \
+              --apks "$RUNNER_TEMP/beta-apks" --receipt "$RUNNER_TEMP/beta-inputs.json" --build-tools "$bt" &&
+            python distribution/beta_inputs.py metadata --receipt "$RUNNER_TEMP/beta-inputs.json" \
+              --output "$RUNNER_TEMP/beta-metadata" --evidence "$RUNNER_TEMP/beta-metadata-inputs.json" &&
+            python distribution/beta_inputs.py native-plan --tag "$BETA_TAG" --output "$RUNNER_TEMP/beta-native-plan.json"
+          then
+            echo "BETA_ARGS=--beta-apks $RUNNER_TEMP/beta-apks --beta-fastlane $RUNNER_TEMP/beta-metadata --beta-tag $BETA_TAG --keep-native-plan $RUNNER_TEMP/beta-native-plan.json" >> "$GITHUB_ENV"
+          elif [ "$OTHER_UPDATE" = true ] && [ -z "${HELD:-}" ]; then
+            echo "::warning::Beta $BETA_TAG could not be staged; keeping the served Beta so the other update proceeds."
+            echo "HELD=Beta $BETA_TAG" >> "$GITHUB_ENV"
+          else
+            exit 1
+          fi
       - name: Retain the verified release input identities
         if: env.WITHDRAW_STABLE_178204 != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -313,11 +327,20 @@ jobs:
           if [ "${COLLIEGLOT_STAGED:-}" = true ]; then
             collieglot=(--collieglot-apk "$RUNNER_TEMP/collieglot.apk" --collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata" --collieglot-tag "$COLLIEGLOT_LATEST" --collieglot-receipt "$RUNNER_TEMP/collieglot-inputs.json")
           fi
-          python distribution/feed.py --site "$RUNNER_TEMP/site" --apks "$RUNNER_TEMP/apks" \
-            --native "$RUNNER_TEMP/native" --native-plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
-            --latest "$LATEST" --fastlane "$RUNNER_TEMP/app-metadata/fastlane/metadata/android" --keystore "$RUNNER_TEMP/repo.p12" --build-tools "$bt" \
-            ${BETA_ARGS} ${KEEP_NATIVE} "${collieglot[@]}" "${migration[@]}" \
-            --previous-site "$RUNNER_TEMP/previous-site" --previous-baseline "$RUNNER_TEMP/deploy-baseline.json" | tee "$RUNNER_TEMP/site-size.json"
+          build() {
+            rm -rf "$RUNNER_TEMP"/{site,fdroid-work,served-beta-inputs,served-collieglot-inputs}
+            python distribution/feed.py --site "$RUNNER_TEMP/site" --apks "$RUNNER_TEMP/apks" \
+              --native "$RUNNER_TEMP/native" --native-plan "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" \
+              --latest "$STABLE_TAG" --fastlane "$RUNNER_TEMP/app-metadata/fastlane/metadata/android" --keystore "$RUNNER_TEMP/repo.p12" --build-tools "$bt" \
+              "$@" "${collieglot[@]}" "${migration[@]}" \
+              --previous-site "$RUNNER_TEMP/previous-site" --previous-baseline "$RUNNER_TEMP/deploy-baseline.json" | tee "$RUNNER_TEMP/site-size.json"
+          }
+          if ! build ${BETA_ARGS:-}; then
+            if [ -z "${BETA_ARGS:-}" ] || [ "$OTHER_UPDATE" != true ] || [ -n "${HELD:-}" ]; then exit 1; fi
+            echo "::warning::The site does not build with Beta $BETA_TAG; keeping the served Beta so the other update proceeds."
+            build
+            echo "HELD=Beta $BETA_TAG" >> "$GITHUB_ENV"
+          fi
           rm -f "$RUNNER_TEMP/repo.p12"
           rm -rf "$RUNNER_TEMP/fdroid-work"
       - name: Prepare the exact withdrawal from both captured signed routes
@@ -395,10 +418,10 @@ jobs:
           for _ in $(seq 20); do
             served=$(curl -fsS -H 'Cache-Control: no-cache' "https://repo.collie.im/feed-state.json?$(date +%s)" | jq -r .latest || true)
             actual_manifest=$(curl -fsS -H 'Cache-Control: no-cache' "https://repo.collie.im/site-manifest.json?$(date +%s)" | sha256sum | cut -d ' ' -f 1 || true)
-            [ "$served" = "$LATEST" ] && [ "$actual_manifest" = "$expected_manifest" ] && break
+            [ "$served" = "$STABLE_TAG" ] && [ "$actual_manifest" = "$expected_manifest" ] && break
             sleep 30
           done
-          [ "$served" = "$LATEST" ] && [ "$actual_manifest" = "$expected_manifest" ] || { echo "::error::repo.collie.im still serves $served ($actual_manifest != $expected_manifest)"; exit 1; }
+          [ "$served" = "$STABLE_TAG" ] && [ "$actual_manifest" = "$expected_manifest" ] || { echo "::error::repo.collie.im still serves $served ($actual_manifest != $expected_manifest)"; exit 1; }
           curl -fsSI https://repo.collie.im/fdroid/repo/index-v1.jar >/dev/null
           python distribution/feed.py --site "$RUNNER_TEMP/site" --verify-live-site
           jq -r '.files[] | .url + " " + .sha256' "$RUNNER_TEMP/app-metadata/build-inputs/native-artifacts.json" | head -2 | while read -r url sum; do
@@ -438,3 +461,21 @@ jobs:
           path: ${{ runner.temp }}/withdrawal-evidence
           if-no-files-found: error
           retention-days: 90
+      - id: held
+        name: Record a release that was held back
+        if: env.HELD != ''
+        run: echo "held=$HELD" >> "$GITHUB_OUTPUT"
+
+  # Separate from the deployment, which succeeded, so the Pages environment is not marked failed.
+  held:
+    name: Every new release was published
+    needs: deploy
+    if: ${{ needs.deploy.outputs.held != '' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      HELD: ${{ needs.deploy.outputs.held }}
+    steps:
+      - run: |
+          echo "::error::$HELD was not published; see the warnings of the deploy job. The rest of the site was updated."
+          exit 1

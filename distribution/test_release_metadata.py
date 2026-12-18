@@ -179,25 +179,26 @@ class MetadataExportTests(unittest.TestCase):
                 self.api.git('reset', '--hard', self.api.commit)
         self.assertFalse(any('/main' in endpoint for endpoint in self.api.calls))
 
-    def test_executable_metadata_is_rejected_even_with_valid_git_objects(self):
-        path = self.api.root / inputs.METADATA_PREFIX / 'en-US/title.txt'
-        path.chmod(0o755)
-        self.api.commit = self.api.save()
-        self.assert_rejected('path, mode or file size')
+    def assert_left_out(self, *paths):
+        record = self.export(self.receipt(self.api.save()))
+        exported = {item['path'] for item in record['files']}
+        self.assertIn(inputs.METADATA_PREFIX + '/en-US/images/icon.png', exported)
+        for path in paths:
+            self.assertNotIn(path, exported)
+            self.assertFalse((self.destination / path).exists())
 
-    def test_metadata_symlinks_are_rejected_even_with_valid_git_objects(self):
-        path = self.api.root / inputs.METADATA_PREFIX / 'en-US/title.txt'
-        path.unlink()
-        path.symlink_to('../../../../Fastfile')
-        self.api.commit = self.api.save()
-        self.assert_rejected('path, mode or file size')
+    def test_metadata_symlinks_are_left_out(self):
+        path = inputs.METADATA_PREFIX + '/en-US/title.txt'
+        (self.api.root / path).unlink()
+        (self.api.root / path).symlink_to('../../../../Fastfile')
+        self.assert_left_out(path)
 
-    def test_gitlinks_inside_metadata_are_rejected_even_with_valid_git_objects(self):
+    def test_gitlinks_inside_metadata_are_left_out(self):
         path = inputs.METADATA_PREFIX + '/en-US/title.txt'
         self.api.git('rm', '--', path)
         self.api.git('update-index', '--add', '--cacheinfo', '160000,' + self.api.commit + ',' + path)
-        self.api.commit = self.api.save(add=False)
-        self.assert_rejected('path, mode or file size')
+        record = self.export(self.receipt(self.api.save(add=False)))
+        self.assertNotIn(path, {item['path'] for item in record['files']})
 
     def test_named_png_screenshots_are_exported(self):
         # Collie 8.36.3-1 ships phoneScreenshots/settings-overview.png next to the numbered ones.
@@ -207,21 +208,26 @@ class MetadataExportTests(unittest.TestCase):
         self.assertIn(path, {item['path'] for item in record['files']})
         self.assertEqual((self.destination / path).read_bytes(), PNG)
 
-    def test_unreviewed_code_hidden_paths_and_non_png_images_are_rejected(self):
-        for path in ('en-US/run.sh', 'en-US/.hidden', 'en-US/images/icon.svg', 'en-US/images/phoneScreenshots/run.py',
-                     'en-US/images/phoneScreenshots/.hidden.png', 'en-US/images/phoneScreenshots/a.b.png'):
-            with self.subTest(path=path):
-                full = inputs.METADATA_PREFIX + '/' + path
-                self.api.write(full, b'unreviewed input')
-                changed = self.api.save()
-                with self.assertRaisesRegex(ValueError, 'unreviewed Fastlane'):
-                    self.export(self.receipt(changed))
-                self.assertFalse(self.destination.exists())
-                self.api.git('reset', '--hard', self.api.commit)
+    def test_unsupported_listing_files_do_not_stop_a_release(self):
+        files = {'en-US/run.sh': b'code', 'en-US/.hidden': b'x', 'en-US/video.txt': b'https://example.test',
+                 'en-US/images/icon.svg': b'<svg/>', 'en-US/images/phoneScreenshots/run.py': b'code',
+                 'en-US/images/phoneScreenshots/a.b.png': PNG, 'en-US/images/phoneScreenshots/fake.png': b'not a PNG',
+                 'en-US/images/phoneScreenshots/huge.png': PNG + b'x' * inputs.MAX_PNG_BYTES,
+                 'en-US/changelogs/7.txt': b'name\0command', 'en-US/changelogs/8.txt': b'\xff'}
+        for path, data in files.items():
+            self.api.write(inputs.METADATA_PREFIX + '/' + path, data)
+        self.assert_left_out(*(inputs.METADATA_PREFIX + '/' + path for path in files))
 
-    def test_wrong_png_magic_control_text_or_invalid_native_plan_is_rejected(self):
+    def test_jpeg_and_tablet_screenshots_are_exported(self):
+        paths = [inputs.METADATA_PREFIX + '/en-US/images/' + name
+                 for name in ('phoneScreenshots/10.jpg', 'sevenInchScreenshots/1.jpg')]
+        for path in paths:
+            self.api.write(path, b'\xff\xd8\xffjpeg')
+        record = self.export(self.receipt(self.api.save()))
+        self.assertLessEqual(set(paths), {item['path'] for item in record['files']})
+
+    def test_missing_icon_or_invalid_native_plan_is_rejected(self):
         for path, data in ((inputs.METADATA_PREFIX + '/en-US/images/icon.png', b'not a PNG'),
-                           (inputs.METADATA_PREFIX + '/en-US/title.txt', b'name\0command'),
                            (inputs.NATIVE_PLAN, b'{"files":[]}')):
             with self.subTest(path=path):
                 self.api.write(path, data)
@@ -281,16 +287,13 @@ class MetadataExportTests(unittest.TestCase):
 
     def test_individual_text_and_png_size_limits_are_checked_before_blob_fetch(self):
         for suffix, data in (('title.txt', b'a' * (inputs.MAX_TEXT_BYTES + 1)),
-                             ('images/icon.png', PNG + b'a' * inputs.MAX_PNG_BYTES)):
-            with self.subTest(suffix=suffix):
-                self.api.calls.clear()
-                self.api.write(inputs.METADATA_PREFIX + '/en-US/' + suffix, data)
-                changed = self.api.save()
-                with self.assertRaisesRegex(ValueError, 'file size'):
-                    self.export(self.receipt(changed))
-                self.assertFalse(any('/blobs/' in endpoint for endpoint in self.api.calls))
-                self.assertFalse(self.destination.exists())
-                self.api.git('reset', '--hard', self.api.commit)
+                             ('images/featureGraphic.png', PNG + b'a' * inputs.MAX_PNG_BYTES)):
+            path = inputs.METADATA_PREFIX + '/en-US/' + suffix
+            self.api.write(path, data)
+            self.assert_left_out(path)
+            oid = self.api.git('rev-parse', 'HEAD:' + path).decode().strip()
+            self.assertFalse(any(call.endswith('/blobs/' + oid) for call in self.api.calls))
+            shutil.rmtree(self.destination)
 
     def test_existing_output_and_symlink_parent_are_rejected_before_api_calls(self):
         self.destination.mkdir()
