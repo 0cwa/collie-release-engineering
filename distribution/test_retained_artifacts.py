@@ -322,6 +322,7 @@ class RetainedArtifactsTests(unittest.TestCase):
                     self.assertTrue(retention.immutable_public_path(route + relative))
                     self.assertTrue(pages.immutable(route + relative))
             for relative in ('entry.jar', 'index-v2.json', 'icons/icon.png', 'icons-640/icon.png',
+                             'icons/collie-icon.png',
                              'diff/latest.json', 'other.package/en-US/abc.png',
                              f'{profile.package}/en-US/phoneScreenshots/1.png',
                              f'{profile.package}/en-US/phoneScreenshots/settings-overview.png'):
@@ -370,6 +371,17 @@ class RetainedArtifactsTests(unittest.TestCase):
         self.assertEqual((self.site / 'index.html').read_bytes(), b'new landing')
         self.assertFalse((self.site / 'assets/old.css').exists())
         self.assertNotIn(self.old_apk, result)
+
+    def test_changed_repository_icon_does_not_block_a_new_release(self):
+        icon = 'fdroid/repo/icons/collie-icon.png'
+        self.blobs[icon] = b'published repository icon'
+        self.snapshot()
+        previous = self.load()
+        self.candidate()
+        write_files(self.site, {icon: b'redesigned repository icon'})
+        result = retention.retain(self.site, previous)
+        self.assertEqual((self.site / icon).read_bytes(), b'redesigned repository icon')
+        self.assertEqual(result[icon]['sha256'], hashlib.sha256(b'redesigned repository icon').hexdigest())
 
     def test_already_retained_apk_survives_a_second_update_without_entering_indexes(self):
         self.blobs['fdroid/repo/im.collie.app_100.apk'] = b'previously retained APK'
