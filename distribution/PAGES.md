@@ -147,8 +147,9 @@ is not the durable hold.
 
 The deploy step repeats the safety checks inside the shared
 `collie-pages-production` workflow lock, immediately before reserving a new
-guard and sending the Pages creation request. Its order is: reconcile every
-older guard against authoritative Pages status, compare the exact baseline
+guard and sending the Pages creation request. Its order is: reconcile the
+newest guard against authoritative Pages status (it could only be created once every
+older one was resolved), compare the exact baseline
 captured for this prepared candidate, create the durable reservation, then
 POST the uploaded Pages artifact. A missing baseline is a CLI error. Phase 1
 rechecks the prepared `previous_files` and raw prior `site-manifest.json` hash

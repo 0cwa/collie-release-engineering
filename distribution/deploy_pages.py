@@ -42,10 +42,6 @@ class PagesApiError(RuntimeError):
     pass
 
 
-class _EmptyPagesStatus(PagesApiError):
-    pass
-
-
 class _Interrupts:
     """Raise only in blocking waits; defer signals while handing off state/cleaning up."""
 
@@ -218,7 +214,7 @@ class PagesApi:
             raise PagesApiError("Pages API returned an unexpected status response")
         value = response.get("status")
         if value == "":
-            raise _EmptyPagesStatus("Pages deployment status response was empty")
+            raise PagesApiError("Pages deployment status response was empty")
         if not isinstance(value, str) or not value:
             raise PagesApiError("Pages deployment status response was invalid")
         return value
@@ -364,7 +360,7 @@ class DeploymentGuard:
             raise PagesApiError("GitHub deployment guard record has an invalid ID")
         return value
 
-    def _reconcile_or_block(self, record: dict, current_id: int, matched_environments: set[int]) -> None:
+    def _reconcile_or_block(self, record: dict) -> None:
         guard_id = self._guard_id(record)
         latest = self._latest_status(self.api.deployment_guard_statuses(guard_id), durable_guard=True)
         state = latest.get("state") if latest else "pending"
@@ -378,16 +374,6 @@ class DeploymentGuard:
             if terminal and state == expected_guard_state:
                 try:
                     actual = self.api.status(terminal.group(1), interruptible=False)
-                except _EmptyPagesStatus:
-                    if state == "success" and guard_id < current_id:
-                        current_environment = self.require_current(current_id)
-                        previous_environment = self._historical_environment_success(record, latest, current_environment)
-                        if previous_environment is not None and previous_environment not in matched_environments:
-                            matched_environments.add(previous_environment)
-                            return
-                    raise PagesApiError(
-                        f"Guard {guard_id} has an empty Pages status without verified supersession; publication held"
-                    ) from None
                 except PagesApiError as error:
                     raise PagesApiError(
                         f"Guard {guard_id} has a terminal claim but Pages status cannot be verified; publication held"
@@ -422,48 +408,15 @@ class DeploymentGuard:
             f"Unresolved Pages deployment guard {guard_id} remains active; publication held"
         )
 
-    def _historical_environment_success(self, guard: dict, terminal: dict, current_environment: int) -> int | None:
-        payload = guard["payload"]
-        if isinstance(payload, str):
-            payload = json.loads(payload)
-        run_id = payload.get("run_id")
-        created = self._timestamp(guard.get("created_at"))
-        if type(run_id) is not int or run_id <= 0:
-            return None
-
-        job_url = re.escape(f"https://github.com/{self.api.repository}/actions/runs/{run_id}/job/")
-        matches = set()
-        for deploy in self.api.pages_environment_deployments():
-            if deploy.get("sha") != guard.get("sha"):
-                continue
-            deployment_id = self._guard_id(deploy)
-            if deployment_id >= current_environment:
-                continue
-            statuses = self.api.deployment_guard_statuses(deployment_id)
-            latest = self._latest_status(statuses)
-            if not latest or latest.get("state") not in ("inactive", "failure"):
-                continue
-            log = latest.get("log_url")
-            if not isinstance(log, str) or not re.fullmatch(job_url + r"[1-9][0-9]*", log):
-                continue
-            started = any(status.get("state") == "in_progress" and status.get("log_url") == log
-                          and status["created_at"] <= created for status in statuses)
-            succeeded = any(status.get("state") in ("success", "failure") and status.get("log_url") == log
-                            and status.get("environment_url") == "https://repo.collie.im/"
-                            and created <= terminal["created_at"] <= status["created_at"]
-                            and (latest.get("state") == "failure" or status["created_at"] < latest["created_at"])
-                            for status in statuses)
-            if started and succeeded:
-                matches.add(deployment_id)
-        return next(iter(matches)) if len(matches) == 1 else None
-
     def reconcile(self) -> None:
+        """Hold publication unless the newest deployment is resolved.
+
+        A guard is only created after this check passes, so every older deployment was already
+        resolved when the newest one was reserved. Pages also stops reporting old statuses.
+        """
         records = [record for record in self.api.deployment_guard_records() if self._is_our_guard(record)]
         if records:
-            current_id = max(self._guard_id(record) for record in records)
-            matched_environments: set[int] = set()
-            for record in records:
-                self._reconcile_or_block(record, current_id, matched_environments)
+            self._reconcile_or_block(max(records, key=self._guard_id))
 
     def require_current(self, expected_id: int, *, same_attempt=False) -> int:
         records = [record for record in self.api.deployment_guard_records() if self._is_our_guard(record)]

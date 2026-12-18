@@ -85,8 +85,8 @@ setting and `github-pages` environment apply. The workflow shares the
 publishers. It uses no APK or repository signing secret.
 
 The frozen baseline contains the exact reviewed inventory JSON and the new
-manifest digest. Before the Pages POST, the workflow reconciles older remote
-deployments, verifies that its candidate contains exactly the old files plus
+manifest digest. Before the Pages POST, the workflow reconciles the newest remote
+deployment, verifies that its candidate contains exactly the old files plus
 the manifest, then re-fetches and checks the same old files and absence sentinels.
 Only then does it reserve the deployment guard and create the deployment. A
 changed file, newly appearing inventory, or Beta index aborts before publication;
