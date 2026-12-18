@@ -350,7 +350,7 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
             raise ValueError(f'generated index differs from the selected {profile.name} releases')
         metadata = index['packages'][profile.package]['metadata']
         if not metadata.get('categories') or any(
-                not metadata.get(field, {}).get('en-US') for field in ('name', 'summary', 'description', 'icon')):
+                not metadata.get(field, {}).get('en-US') for field in ('name', 'icon')):
             raise ValueError(f'generated {profile.name} index lacks store listing metadata')
     shutil.copytree(repo, site / retained_artifacts.STABLE_ROUTE,
                     ignore=shutil.ignore_patterns('*.asc', 'status'))

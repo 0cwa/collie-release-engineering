@@ -276,6 +276,8 @@ jobs:
               echo "::error::Collieglot staging failed and no other channel is updating."
               exit 1
             fi
+            # Without a Stable update there is nothing left for a failing Beta to step aside for.
+            if [ "$LATEST" = "$served" ]; then echo "OTHER_UPDATE=false" >> "$GITHUB_ENV"; fi
             echo "::warning::Collieglot $COLLIEGLOT_LATEST failed staging; carrying forward the previously served Collieglot APK so Stable/Beta updates proceed."
           fi
       - name: Stage the verified Beta APK, its listing and its native plan from the Beta tag

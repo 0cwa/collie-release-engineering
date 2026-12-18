@@ -211,12 +211,22 @@ class MetadataExportTests(unittest.TestCase):
     def test_unsupported_listing_files_do_not_stop_a_release(self):
         files = {'en-US/run.sh': b'code', 'en-US/.hidden': b'x', 'en-US/video.txt': b'https://example.test',
                  'en-US/images/icon.svg': b'<svg/>', 'en-US/images/phoneScreenshots/run.py': b'code',
-                 'en-US/images/phoneScreenshots/a.b.png': PNG, 'en-US/images/phoneScreenshots/fake.png': b'not a PNG',
+                 'en-US/images/phoneScreenshots/a.b.png': PNG, 'en-US/images/phoneScreenshots/icon_2.png': PNG, 'en-US/images/phoneScreenshots/fake.png': b'not a PNG',
                  'en-US/images/phoneScreenshots/huge.png': PNG + b'x' * inputs.MAX_PNG_BYTES,
                  'en-US/changelogs/7.txt': b'name\0command', 'en-US/changelogs/8.txt': b'\xff'}
         for path, data in files.items():
             self.api.write(inputs.METADATA_PREFIX + '/' + path, data)
         self.assert_left_out(*(inputs.METADATA_PREFIX + '/' + path for path in files))
+
+    def test_oversized_listing_keeps_the_icon_texts_and_newest_changelogs(self):
+        for code in range(1, 31):
+            self.api.write(inputs.METADATA_PREFIX + f'/en-US/changelogs/{code}.txt', b'notes')
+        receipt = self.receipt(self.api.save())
+        with patch.object(inputs, 'MAX_METADATA_FILES', 10):
+            paths = {item['path'].removeprefix(inputs.METADATA_PREFIX + '/en-US/') for item in self.export(receipt)['files']}
+        self.assertLessEqual({'images/icon.png', 'title.txt', 'changelogs/30.txt'}, paths)
+        self.assertNotIn('changelogs/1.txt', paths)
+        self.assertFalse(any('Screenshots' in path for path in paths))
 
     def test_jpeg_and_tablet_screenshots_are_exported(self):
         paths = [inputs.METADATA_PREFIX + '/en-US/images/' + name
@@ -281,7 +291,7 @@ class MetadataExportTests(unittest.TestCase):
             self.assert_rejected('blob response')
 
     def test_count_decoded_and_api_byte_budgets_are_enforced(self):
-        for constant in ('MAX_METADATA_FILES', 'MAX_METADATA_BYTES', 'MAX_METADATA_RESPONSE_BYTES', 'MAX_METADATA_API_BYTES', 'MAX_TREE_ENTRIES'):
+        for constant in ('MAX_METADATA_BYTES', 'MAX_METADATA_RESPONSE_BYTES', 'MAX_METADATA_API_BYTES', 'MAX_TREE_ENTRIES'):
             with self.subTest(constant=constant), patch.object(inputs, constant, 1):
                 self.assert_rejected()
 

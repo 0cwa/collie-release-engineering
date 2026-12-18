@@ -445,7 +445,9 @@ class MetadataReader:
 
 
 LISTING_IMAGE = re.compile(r'images/(?:icon|featureGraphic)\.png|'
-                           r'images/(?:phone|sevenInch|tenInch)Screenshots/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:png|jpg)')
+                           r'images/(?:phone|sevenInch|tenInch)Screenshots/'
+                           # fdroid update takes these prefixes for its own content-addressed artwork.
+                           r'(?!icon|featureGraphic|promoGraphic|tvBanner)[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.(?:png|jpg)')
 LISTING_TEXT = re.compile(r'(?:title|short_description|full_description|changelogs/[0-9]+)\.txt')
 IMAGE_MAGIC = {'png': b'\x89PNG\r\n\x1a\n', 'jpg': b'\xff\xd8\xff'}
 
@@ -468,9 +470,15 @@ def listing_files(entries, read):
     Store artwork must not hold back an app update, so anything else is left out with a warning.
     Only the en-US icon is required: F-Droid needs one for the package.
     """
-    def skip(path):
-        print(f'::warning::Left out of the store listing (unsupported name, type, size or content): {path}',
-              file=sys.stderr)
+    def skip(path, reason='unsupported name, type, size or content'):
+        print(f'::warning::Left out of the store listing ({reason}): {path}', file=sys.stderr)
+
+    def priority(item):
+        tail = item[0].partition('/')[2]
+        changelog = re.fullmatch(r'changelogs/([0-9]+)\.txt', tail)
+        rank = (0 if tail == 'images/icon.png' else 3 if changelog else 4 if 'Screenshots/' in tail
+                else 2 if tail == 'images/featureGraphic.png' else 1)
+        return rank, -int(changelog[1]) if changelog else 0, item[0]
 
     plan = []
     for path, entry in sorted(entries.items()):
@@ -479,10 +487,14 @@ def listing_files(entries, read):
             plan.append((path, kind, entry))
         elif entry['type'] != 'tree':
             skip(path)
-    if len(plan) > MAX_METADATA_FILES or sum(entry['size'] for _, _, entry in plan) > MAX_METADATA_BYTES:
-        raise ValueError('metadata file count or aggregate byte budget exceeded')
     files = []
-    for path, kind, entry in plan:
+    count = size = 0
+    for path, kind, entry in sorted(plan, key=priority):
+        if count == MAX_METADATA_FILES or size + entry['size'] > MAX_METADATA_BYTES:
+            skip(path, 'listing is too large')
+            continue
+        count += 1
+        size += entry['size']
         data = read(entry)
         if publishable(kind, data):
             files.append((path, entry, data))
@@ -490,7 +502,7 @@ def listing_files(entries, read):
             skip(path)
     if not any(path == 'en-US/images/icon.png' for path, _, _ in files):
         raise ValueError('listing requires the en-US PNG icon')
-    return files
+    return sorted(files, key=lambda item: item[0])
 
 
 def publishable(kind, data):

@@ -161,8 +161,8 @@ when a failed job is rerun after another publication has advanced the site.
 The scheduled Stable publisher captures and validates the complete served
 inventory, including signed Stable and Beta indexes and every indexed byte,
 before it downloads/builds the candidate. Its deploy step compares the live
-canonical inventory digest with that fixed capture after reconciling older
-deployments. If a pending Beta deployment finishes after Stable capture, the
+canonical inventory digest with that fixed capture after reconciling the newest
+deployment. If a pending Beta deployment finishes after Stable capture, the
 inventory differs and the stale Stable site is rejected before a new durable
 reservation or Pages POST. A transient read failure, unavailable inventory,
 changed route or mismatched byte is a hard failure. The comparison is not a

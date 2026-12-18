@@ -55,8 +55,9 @@ The Fastlane allowlist covers locale-specific `title.txt`,
 `images/tenInchScreenshots`. Locale names use a bounded language/region form.
 Texts must be UTF-8 without control characters other than whitespace, and images
 must carry their format's signature and be at most 2 MiB. Any other file is left
-out with a workflow warning: store artwork never holds back an app update. Only
-`en-US/images/icon.png` is required. The same rules apply to Stable, TrailBlazer
+out with a workflow warning: store artwork never holds back an app update. If a
+listing is over the file or byte budget, the icon, texts and newest changelogs go
+first. Only `en-US/images/icon.png` is required. The same rules apply to Stable, TrailBlazer
 Beta and Collieglot.
 
 Metadata limits are 256 exported files and 16 MiB decoded in total, 64 KiB per
