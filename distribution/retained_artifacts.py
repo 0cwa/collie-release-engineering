@@ -165,7 +165,9 @@ def immutable_public_path(name):
         if not route_public_path(relative, route):
             return False
         return (relative.endswith('.apk') or relative.startswith('diff/') or
-                (relative.startswith('icons') and not relative.endswith('/icon.png')) or
+                # Only icons named with their versionCode; the repository's own icon (collie-icon.png)
+                # keeps one name and follows the newest Stable listing.
+                re.fullmatch(r'icons(?:-[0-9]+)?/[A-Za-z0-9_.]+\.[1-9][0-9]*\.[a-z]+', relative) is not None or
                 # fdroid names listing artwork it content-addresses (icon_<b64 sha256>=.png);
                 # Fastlane screenshots keep their source names and may change between releases.
                 (any(relative.startswith(profile.package + '/') for profile in route_profiles(route)) and
