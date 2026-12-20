@@ -18,8 +18,8 @@ class FakeGh:
         self.issues = list(issues or [])
         self.calls = []
 
-    def __call__(self, *args):
-        self.calls.append(args)
+    def __call__(self, *args, input_text=None):
+        self.calls.append((args, input_text))
         if args[:2] == ("issue", "list"):
             return json.dumps(self.issues)
         if args[:2] == ("issue", "create"):
@@ -52,14 +52,29 @@ class SyncIssueTest(unittest.TestCase):
         self.assertIn("`foo`: one (android)", body)
 
     def test_creates_when_no_tracking_issue_exists(self):
-        gh = FakeGh(issues=[{"number": 1, "title": "Unrelated", "body": "hello"}])
+        gh = FakeGh(issues=[{"number": 1, "title": "Unrelated", "body": f"quoted {sync_issue.MARKER}"}])
         body = sample_body()
         outcome = sync_issue.sync_issue("0cwa/collie-release-engineering", "Feature parity gaps", ["maintenance"], body, gh=gh)
         self.assertEqual(outcome["action"], "created")
         self.assertEqual(len(gh.calls), 2)
-        self.assertEqual(gh.calls[1][:2], ("issue", "create"))
-        self.assertIn("--label", gh.calls[1])
-        self.assertIn("maintenance", gh.calls[1])
+        list_args, _ = gh.calls[0]
+        self.assertIn("--label", list_args)
+        self.assertIn("maintenance", list_args)
+        create_args, create_stdin = gh.calls[1]
+        self.assertEqual(create_args[:2], ("issue", "create"))
+        self.assertIn("--body-file", create_args)
+        self.assertEqual(create_stdin, body)
+
+    def test_picks_lowest_issue_number_when_duplicates_match(self):
+        body = sample_body(missing_note="old")
+        new_body = sample_body(missing_note="new")
+        gh = FakeGh(issues=[
+            {"number": 20, "title": "Newer", "body": body, "url": "https://example/20"},
+            {"number": 5, "title": "Original", "body": body, "url": "https://example/5"},
+        ])
+        outcome = sync_issue.sync_issue("0cwa/collie-release-engineering", "Feature parity gaps", ["maintenance"], new_body, gh=gh)
+        self.assertEqual(outcome["action"], "updated")
+        self.assertEqual(outcome["number"], 5)
 
     def test_dry_run_does_not_create_or_edit(self):
         gh = FakeGh(issues=[])
@@ -72,8 +87,8 @@ class SyncIssueTest(unittest.TestCase):
         self.assertEqual(outcome2["action"], "would_update")
         self.assertEqual(len(gh_existing.calls), 1)
 
-    def test_ignores_sha_only_changes_when_updating(self):
-        old_body = sample_body(android_sha="111111111111", desktop_sha="222222222222", missing_note="same")
+    def test_ignores_sha_only_and_crlf_changes_when_updating(self):
+        old_body = sample_body(android_sha="111111111111", desktop_sha="222222222222", missing_note="same").replace("\n", "\r\n")
         new_body = sample_body(android_sha="333333333333", desktop_sha="444444444444", missing_note="same")
         gh = FakeGh(issues=[{"number": 7, "title": "Anything", "body": old_body, "url": "https://example/7"}])
         outcome = sync_issue.sync_issue("0cwa/collie-release-engineering", "Feature parity gaps", ["maintenance"], new_body, gh=gh)
@@ -87,7 +102,10 @@ class SyncIssueTest(unittest.TestCase):
         outcome = sync_issue.sync_issue("0cwa/collie-release-engineering", "Feature parity gaps", ["maintenance"], new_body, gh=gh)
         self.assertEqual(outcome["action"], "updated")
         self.assertEqual(outcome["number"], 7)
-        self.assertEqual(gh.calls[1][:3], ("issue", "edit", "7"))
+        edit_args, edit_stdin = gh.calls[1]
+        self.assertEqual(edit_args[:3], ("issue", "edit", "7"))
+        self.assertIn("--body-file", edit_args)
+        self.assertEqual(edit_stdin, new_body)
 
 
 if __name__ == "__main__":

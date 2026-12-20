@@ -37,13 +37,15 @@ def build_body(config, clients, result):
 
 
 def normalize_for_diff(body):
-    """Ignore commit SHAs so unchanged parity reports do not edit the issue."""
-    return SHA_LINE.sub(r"- \1 `<sha>`", (body or "").strip())
+    """Ignore line-ending differences and commit SHAs for unchanged reports."""
+    text = (body or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return SHA_LINE.sub(r"- \1 `<sha>`", text)
 
 
-def run_gh(*args):
+def run_gh(*args, input_text=None):
     proc = subprocess.run(
         ["gh", *args],
+        input=input_text,
         text=True,
         encoding="utf-8",
         stdout=subprocess.PIPE,
@@ -54,30 +56,43 @@ def run_gh(*args):
     return proc.stdout
 
 
-def find_tracking_issue(repo, gh=run_gh):
-    raw = gh(
+def find_tracking_issue(repo, labels, gh=run_gh):
+    args = [
         "issue", "list",
         "--repo", repo,
         "--state", "open",
         "--limit", "100",
         "--json", "number,title,body,url",
-    )
+    ]
+    for label in labels:
+        args.extend(["--label", label])
+    raw = gh(*args)
     issues = json.loads(raw or "[]")
-    for issue in issues:
-        if MARKER in (issue.get("body") or ""):
-            return issue
-    return None
+    matches = [
+        issue for issue in issues
+        if (issue.get("body") or "").lstrip().startswith(MARKER)
+    ]
+    if not matches:
+        return None
+    matches.sort(key=lambda issue: issue["number"])
+    if len(matches) > 1:
+        nums = ", ".join(f"#{issue['number']}" for issue in matches)
+        print(
+            f"parity issue sync: warning: multiple tracking issues matched ({nums}); using #{matches[0]['number']}",
+            file=sys.stderr,
+        )
+    return matches[0]
 
 
 def sync_issue(repo, title, labels, body, *, dry_run=False, gh=run_gh):
-    existing = find_tracking_issue(repo, gh=gh)
+    existing = find_tracking_issue(repo, labels, gh=gh)
     if existing is None:
         if dry_run:
             return {"action": "would_create", "repo": repo, "title": title}
-        args = ["issue", "create", "--repo", repo, "--title", title, "--body", body]
+        args = ["issue", "create", "--repo", repo, "--title", title, "--body-file", "-"]
         for label in labels:
             args.extend(["--label", label])
-        url = gh(*args).strip()
+        url = gh(*args, input_text=body).strip()
         return {"action": "created", "url": url}
 
     if normalize_for_diff(existing.get("body")) == normalize_for_diff(body):
@@ -94,7 +109,7 @@ def sync_issue(repo, title, labels, body, *, dry_run=False, gh=run_gh):
             "url": existing.get("url", ""),
         }
 
-    gh("issue", "edit", str(existing["number"]), "--repo", repo, "--body", body)
+    gh("issue", "edit", str(existing["number"]), "--repo", repo, "--body-file", "-", input_text=body)
     return {
         "action": "updated",
         "number": existing["number"],
@@ -150,6 +165,8 @@ def main(argv=None):
         if args.dry_run:
             print()
             print(body, end="")
+        if result["problems"]:
+            return 1
     except (report.ParityError, OSError, json.JSONDecodeError, ValueError) as error:
         print(f"parity issue sync: {error}", file=sys.stderr)
         return 2
