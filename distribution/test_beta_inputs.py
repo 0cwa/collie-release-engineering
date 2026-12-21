@@ -75,7 +75,7 @@ class GitHub:
         if endpoint == ROOT + 'git/tags/' + TAG_OID:
             return {'sha': TAG_OID, 'tag': TAG, 'object': {'type': 'commit', 'sha': COMMIT},
                     'verification': {'verified': self.verified}}
-        if endpoint.startswith(ROOT + 'actions/workflows/build-release.yml/runs?head_sha=' + COMMIT):
+        if endpoint.startswith(ROOT + 'actions/runs?head_sha=' + COMMIT):
             return {'workflow_runs': copy.deepcopy(getattr(self, 'runs', [self.run]))}
         if endpoint.startswith(ROOT + f"actions/runs/{self.run['id']}/artifacts"):
             return {'artifacts': [copy.deepcopy(self.artifact)]}
@@ -180,6 +180,22 @@ class BetaInputTests(unittest.TestCase):
                                 artifact_downloader=self.artifact_download)
             self.identity.return_value = {'package': channels.BETA.package, 'version_code': 178201,
                                           'version_name': VERSION, 'apk_certificate_sha256': channels.BETA.apk_certificate}
+
+    def test_main_push_requires_the_beta_artifact_of_that_run(self):
+        self.api.run.update(path='.github/workflows/pr.yml', event='push', display_title='Merge release')
+        self.api.artifact['name'] = 'beta-release-build-44948699471'
+        self.assertEqual(beta.build_artifact(COMMIT, api=self.api)['artifact_id'], self.api.artifact['id'])
+        for field, value in [('event', 'pull_request'), ('event', 'workflow_dispatch'),
+                             ('path', '.github/workflows/other.yml'), ('head_branch', 'beta'),
+                             ('head_sha', 'f' * 40), ('head_repository', {'full_name': 'other/app'})]:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'no successful main build'):
+                self.api.runs = [{**self.api.run, field: value}]
+                beta.build_artifact(COMMIT, api=self.api)
+        self.api.runs = [self.api.run]
+        for name in ['unsigned-release-apk', 'beta-release-build-44948699472']:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'no successful main build'):
+                self.api.artifact['name'] = name
+                beta.build_artifact(COMMIT, api=self.api)
 
     def test_build_must_be_a_successful_main_dispatch_of_the_tag_commit(self):
         # Main carries the reviewed candidate; the TrailBlazer branch is no longer a feed source.
