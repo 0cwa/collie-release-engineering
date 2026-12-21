@@ -113,7 +113,7 @@ jobs:
           if [ "$glot_ok" != true ] || [ "$latest" != "$served" ] || [ "$FORCE" = true ] || [ "$DRY_RUN" = true ] || [ "$PUBLISH_UNIFIED" = true ]; then echo deploy=true >> "$GITHUB_OUTPUT"; fi
 
   # No secrets here. Selects the newest TrailBlazer prerelease and, if the feed does not serve it,
-  # checks that its APK is the build-release.yml artifact of its signed tag commit plus its signature.
+  # checks that its APK is the pr.yml or build-release.yml Beta artifact of its signed tag commit plus its signature.
   beta:
     if: vars.FEEDS_ENABLED == 'true' && vars.BETA_FEED_ENABLED == 'true' && github.ref == 'refs/heads/main' && inputs.withdraw_stable_178204 != true
     runs-on: ubuntu-24.04

@@ -18,7 +18,8 @@ TrailBlazer release, requires all of this:
   `0cwa/collieim-android` has immutable releases enabled, so a published
   release's tag and assets cannot change afterwards.
 - The tag is an annotated tag with a verified signature, pointing at a commit.
-- A successful push to `main` runs `pr.yml` and produces `beta-release-build-<run_id>`.
+- For a prepared Beta release, a successful `pr.yml` push run on `main` for the
+  tagged commit produces `beta-release-build-<run_id>`.
   The fallback is a `build-release.yml` dispatch on `main` titled exactly
   `Build TrailBlazer Beta` with artifact `unsigned-release-apk`. The run and
   artifact must both identify the tagged commit. Runs
