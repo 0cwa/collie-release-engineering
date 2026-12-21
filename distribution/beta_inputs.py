@@ -4,7 +4,7 @@ A Beta enters the feed the way Stable does: from its published GitHub release.
 The release must be an immutable prerelease (GitHub then freezes its tag and
 assets). Its single trailblazer-beta.apk must carry the pinned Beta package and
 signer, its tag must be a verified annotated tag, and the APK must equal a
-successful build-release.yml workflow_dispatch of that tagged commit on main plus
+successful Beta release build of that tagged commit on main plus
 its signature (see apk_match.py). No app code runs here.
 """
 from __future__ import annotations
@@ -143,7 +143,7 @@ def build_artifact(commit, *, api=release_inputs.github_read):
     """Newest successful Beta build of the commit that still has its unsigned APK artifact."""
     if not SHA.fullmatch(str(commit)):
         raise ValueError('source commit required')
-    value = api(f'repos/{APP}/actions/workflows/build-release.yml/runs'
+    value = api(f'repos/{APP}/actions/runs'
                 f'?head_sha={commit}&status=success&per_page=100')
     runs = value.get('workflow_runs') if isinstance(value, dict) else None
     if not isinstance(runs, list):
@@ -152,16 +152,21 @@ def build_artifact(commit, *, api=release_inputs.github_read):
                       key=lambda r: r['id'], reverse=True):
         repository = run.get('head_repository')
         if (run.get('head_sha') != commit or run.get('head_branch') != PROFILE.source_branch
-                or run.get('display_title') != BUILD_RUN_TITLE
-                or run.get('event') != 'workflow_dispatch' or run.get('path') != BUILD_WORKFLOW
                 or run.get('status') != 'completed' or run.get('conclusion') != 'success'
                 or not isinstance(repository, dict) or repository.get('full_name') != APP):
+            continue
+        source_kind = run.get('path'), run.get('event')
+        if source_kind == ('.github/workflows/pr.yml', 'push'):
+            artifact_name = f"beta-release-build-{run['id']}"
+        elif source_kind == (BUILD_WORKFLOW, 'workflow_dispatch') and run.get('display_title') == BUILD_RUN_TITLE:
+            artifact_name = BUILD_ARTIFACT
+        else:
             continue
         listing = api(f"repos/{APP}/actions/runs/{run['id']}/artifacts?per_page=100")
         artifacts = listing.get('artifacts') if isinstance(listing, dict) else None
         if not isinstance(artifacts, list):
             raise ValueError('build artifact list is unavailable')
-        named = [a for a in artifacts if isinstance(a, dict) and a.get('name') == BUILD_ARTIFACT]
+        named = [a for a in artifacts if isinstance(a, dict) and a.get('name') == artifact_name]
         if len(named) != 1 or named[0].get('expired') is not False:
             continue
         artifact = named[0]

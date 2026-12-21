@@ -18,9 +18,10 @@ TrailBlazer release, requires all of this:
   `0cwa/collieim-android` has immutable releases enabled, so a published
   release's tag and assets cannot change afterwards.
 - The tag is an annotated tag with a verified signature, pointing at a commit.
-- A successful `build-release.yml` run (`workflow_dispatch` on `main`) with the
-  exact GitHub run title `Build TrailBlazer Beta` built that commit, and its
-  `unsigned-release-apk` artifact names that commit. Runs
+- A successful push to `main` runs `pr.yml` and produces `beta-release-build-<run_id>`.
+  The fallback is a `build-release.yml` dispatch on `main` titled exactly
+  `Build TrailBlazer Beta` with artifact `unsigned-release-apk`. The run and
+  artifact must both identify the tagged commit. Runs
   from `trailblazer-beta`, another branch, a pull request, another repository or
   another commit are rejected.
 - The published APK equals that unsigned build plus its signing records, byte for
@@ -47,7 +48,8 @@ listing files the feed cannot publish are left out with a warning.
 ## Releasing a Beta
 
 1. Merge the reviewed Beta source to app `main`. Confirm the merge commit is the
-   intended source, then dispatch `build-release.yml` on `main` with `edition=beta`
+   intended source and wait for the TrailBlazer release build in PR checks.
+   If that build is unavailable, dispatch `build-release.yml` on `main` with `edition=beta`
    and `ref` set to that exact merge commit. Confirm the successful unsigned
    artifact identifies the same commit.
 2. Sign its `trailblazer-beta.apk` locally with the Beta key, tag that same commit
@@ -64,7 +66,7 @@ commit while it is still the tip of `main`. After `main` advances, re-run the
 original Beta workflow within GitHub's
 [30-day window](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 to keep its source SHA and ref. Verify that the run has exactly one artifact
-named `unsigned-release-apk` and that it is unexpired. If a usable artifact
+with the expected name for that workflow and that it is unexpired. If a usable artifact
 cannot be recovered, prepare a new Beta release with a higher version code.
 
 ## Turning it on and checking it
