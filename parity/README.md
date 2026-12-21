@@ -27,6 +27,14 @@ Build it, or add it to [`parity.toml`](parity.toml):
 
 Leave undecided features alone so they stay visible in the report.
 
+## Rolling tracking issue
+
+`tools/parity/sync_issue.py` keeps one open GitHub issue in sync with the
+report output (run daily by `.github/workflows/parity-issue.yml`). It finds
+the issue by a hidden marker (`<!-- collie-parity-report -->`) and skips edits
+when only commit SHAs changed. Pass `--dry-run` to preview without touching
+GitHub.
+
 `shared_file` lists files that must be identical in both apps, such as the rule
 engine's test cases.
 

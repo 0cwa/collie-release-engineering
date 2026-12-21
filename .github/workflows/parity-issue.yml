@@ -1,0 +1,56 @@
+name: Parity gap issue
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print planned update without creating or editing the issue"
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: parity-gap-issue
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 0cwa/collieim-android
+          ref: main
+          path: checkouts/android
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: 0cwa/Collie-Desktop
+          ref: main
+          path: checkouts/desktop
+          persist-credentials: false
+      - name: Expose checked-out tips as origin/main
+        run: |
+          git -C checkouts/android update-ref refs/remotes/origin/main HEAD
+          git -C checkouts/desktop update-ref refs/remotes/origin/main HEAD
+      - name: Sync rolling parity issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          args=(
+            --repo "${{ github.repository }}"
+            --no-fetch
+            --checkout "android=$PWD/checkouts/android"
+            --checkout "desktop=$PWD/checkouts/desktop"
+          )
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 repo/tools/parity/sync_issue.py "${args[@]}"
