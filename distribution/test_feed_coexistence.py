@@ -172,8 +172,12 @@ class FeedCoexistenceTests(unittest.TestCase):
         self.assertIn('--collieglot-apk "$RUNNER_TEMP/collieglot.apk"', workflow)
         self.assertIn('--collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata"', workflow)
         self.assertIn('--collieglot-tag "$COLLIEGLOT_TAG"', workflow)
+        self.assertIn('distribution/speechdog_inputs.py', workflow)
+        self.assertIn('--speechdog-apk "$RUNNER_TEMP/speechdog.apk"', workflow)
+        self.assertIn('--speechdog-fastlane "$RUNNER_TEMP/speechdog-metadata"', workflow)
+        self.assertIn('--speechdog-tag "$SPEECHDOG_TAG"', workflow)
         self.assertIn('set -o pipefail', workflow)
-        self.assertIn('["im.collie.app", "im.collie.app.trailblazer", "org.collieglot.translator"]', workflow)
+        self.assertIn('["im.collie.app", "im.collie.app.trailblazer", "im.collie.speechdog", "org.collieglot.translator"]', workflow)
 
     def test_carried_collieglot_inputs_reuses_frozen_snapshot_offline(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -219,8 +223,28 @@ class FeedCoexistenceTests(unittest.TestCase):
         self.assertIn('[ "$served" = "$STABLE_TAG" ] && [ "$actual_manifest" = "$expected_manifest" ]', workflow)
         self.assertGreaterEqual(workflow.count('set -o pipefail'), 2)
         recheck = workflow.index('collieglot_inputs.py --verify-receipt "$RUNNER_TEMP/collieglot-inputs.json"')
+        speechdog_recheck = workflow.index('speechdog_inputs.py --verify-receipt "$RUNNER_TEMP/speechdog-inputs.json"')
         deploy = workflow.index('python distribution/deploy_pages.py')
         self.assertLess(recheck, deploy)
+        self.assertLess(speechdog_recheck, deploy)
+        self.assertIn('SPEECHDOG_REPO: 0cwa/SpeechDog', workflow)
+        self.assertIn('speechdog_served.py --tag "$speechdog_latest"', workflow)
+        self.assertIn('--speechdog-receipt "$RUNNER_TEMP/speechdog-inputs.json"', workflow)
+
+    def test_speechdog_upgrade_requires_matching_full_release_and_no_rollback(self):
+        old = {'version_code': 24, 'version_name': '1.0.0', 'sha256': 'a' * 64}
+        current = {'version_code': 25, 'version_name': '1.0.1', 'sha256': 'b' * 64}
+        feed.verify_speechdog_transition(old, 25, '1.0.1', 'b' * 64, 'v1.0.1')
+        feed.verify_speechdog_transition(current, 25, '1.0.1', 'b' * 64, 'v1.0.1')
+        for previous, code, version, digest, tag in (
+            (current, 25, '1.0.1', 'c' * 64, 'v1.0.1'),
+            (current, 24, '1.0.0', 'a' * 64, 'v1.0.0'),
+            ({**current, 'version_code': 26}, 25, '1.0.1', 'b' * 64, 'v1.0.1'),
+            (old, 25, '1.0.1', 'b' * 64, 'v1.0.0'),
+            (old, 25, '1.0.1-rc1', 'b' * 64, 'v1.0.1-rc1'),
+        ):
+            with self.assertRaises(ValueError):
+                feed.verify_speechdog_transition(previous, code, version, digest, tag)
 
 
 if __name__=='__main__':unittest.main()

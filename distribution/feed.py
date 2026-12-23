@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import beta_inputs, binary_repo, collieglot_inputs, site_page  # noqa: E402
+import beta_inputs, binary_repo, collieglot_inputs, site_page, speechdog_inputs  # noqa: E402
 import channel_profile as channels  # noqa: E402
 import retained_artifacts  # noqa: E402
 import release_inputs  # noqa: E402
@@ -47,6 +47,17 @@ def verify_collieglot_transition(previous, code, version, digest, expected_tag=N
                      (code == previous['version_code'] and
                       (version != previous['version_name'] or digest != previous['sha256']))):
         raise ValueError('Collieglot APK conflicts with the previously signed index')
+
+
+def verify_speechdog_transition(previous, code, version, digest, expected_tag=None):
+    tag = expected_tag or (channels.SPEECHDOG.tag_prefix + version)
+    if (type(code) is not int or code <= 0 or not speechdog_inputs.TAG.fullmatch(tag)
+            or tag != channels.SPEECHDOG.tag_prefix + version):
+        raise ValueError('SpeechDog APK version differs from the published full release')
+    if previous and (code < previous['version_code'] or
+                     (code == previous['version_code'] and
+                      (version != previous['version_name'] or digest != previous['sha256']))):
+        raise ValueError('SpeechDog APK conflicts with the previously signed index')
 
 
 def copy_native(native, plan, site):
@@ -287,7 +298,8 @@ def stage_app(work, fastlane, profile, builds):
 
 def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fingerprint,
                  beta_apk=None, beta_fastlane=None, beta_tag=None, previous_beta=None,
-                 collieglot_apk=None, collieglot_fastlane=None, collieglot_tag=None):
+                 collieglot_apk=None, collieglot_fastlane=None, collieglot_tag=None,
+                 speechdog_apk=None, speechdog_fastlane=None, speechdog_tag=None):
     stable, beta = channels.STABLE, channels.BETA
     builds = []
     for apk in sorted(Path(apks).glob('*.apk')):
@@ -326,6 +338,16 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
         glot_builds = [(code, version, glot_tag, collieglot_apk)]
         stage_app(work, collieglot_fastlane, channels.COLLIEGLOT, glot_builds)
 
+    speechdog_builds = []
+    if speechdog_apk is not None:
+        code, version = apk_identity(speechdog_apk, build_tools, channels.SPEECHDOG)
+        sd_tag = speechdog_tag or (channels.SPEECHDOG.tag_prefix + version)
+        if (type(code) is not int or code <= 0 or not speechdog_inputs.TAG.fullmatch(sd_tag)
+                or sd_tag != channels.SPEECHDOG.tag_prefix + version):
+            raise ValueError('SpeechDog APK version differs from the published full release')
+        speechdog_builds = [(code, version, sd_tag, speechdog_apk)]
+        stage_app(work, speechdog_fastlane, channels.SPEECHDOG, speechdog_builds)
+
     config = (HERE / 'config.public.yml').read_text()
     config += (f'\nkeystore: {Path(keystore).resolve()}\nrepo_keyalias: collie-repo\n'
                'keystorepass: {env: FDROID_KEYSTORE_PASS}\nkeypass: {env: FDROID_KEYSTORE_PASS}\n'
@@ -338,12 +360,12 @@ def build_fdroid(apks, fastlane, keystore, build_tools, work, site, *, tag, fing
     # fingerprint and still verifies both index signatures and each real APK signer.
     signing_profile = replace(stable, repository_certificate=fingerprint)
     additional = tuple(replace(p, repository_certificate=fingerprint) for p, builds_for_p in
-                       ((beta, beta_builds), (channels.COLLIEGLOT, glot_builds)) if builds_for_p)
+                       ((beta, beta_builds), (channels.COLLIEGLOT, glot_builds), (channels.SPEECHDOG, speechdog_builds)) if builds_for_p)
     repo = work / 'repo'
     index = binary_repo.verify_indexes(repo, fingerprint, signing_profile, additional_profiles=additional)
     if index['repo']['address'].rstrip('/') != REPO_URL.rstrip('/'):
         raise ValueError('generated index address differs from the canonical route')
-    for profile, selected in [(stable, builds)] + ([(beta, beta_builds)] if beta_builds else []) + ([(channels.COLLIEGLOT, glot_builds)] if glot_builds else []):
+    for profile, selected in [(stable, builds)] + ([(beta, beta_builds)] if beta_builds else []) + ([(channels.COLLIEGLOT, glot_builds)] if glot_builds else []) + ([(channels.SPEECHDOG, speechdog_builds)] if speechdog_builds else []):
         expected = {(code, version, sha256(apk), f'{profile.package}_{code}.apk', profile.apk_certificate)
                     for code, version, _tag, apk in selected}
         if binary_repo.release_tuples(index, profile) != expected:
@@ -381,13 +403,11 @@ def carried_beta_inputs(previous, work):
     return previous.root / carried['path'], listing, tag, native_plan
 
 
-def carried_collieglot_inputs(previous, work):
-    """Reuse the signed, previously verified Collieglot APK and listing from the frozen snapshot."""
-    carried = previous.collieglot_release
-    tag = channels.COLLIEGLOT.tag_prefix + carried['version_name']
+def _carried_companion_inputs(previous, work, profile, carried):
+    tag = profile.tag_prefix + carried['version_name']
     index_path = previous.root / retained_artifacts.STABLE_ROUTE / 'index-v2.json'
     index = json.loads(index_path.read_text())
-    metadata = index['packages'][channels.COLLIEGLOT.package]['metadata']
+    metadata = index['packages'][profile.package]['metadata']
     work.mkdir()
     listing = work / 'fastlane'
     listing.mkdir()
@@ -397,7 +417,7 @@ def carried_collieglot_inputs(previous, work):
             target = listing / locale / filename
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text)
-    repo_assets = previous.root / retained_artifacts.STABLE_ROUTE / channels.COLLIEGLOT.package
+    repo_assets = previous.root / retained_artifacts.STABLE_ROUTE / profile.package
     if repo_assets.is_dir():
         for locale_dir in sorted(p for p in repo_assets.iterdir() if p.is_dir()):
             images = listing / locale_dir.name / 'images'
@@ -409,6 +429,16 @@ def carried_collieglot_inputs(previous, work):
             for shots in sorted(locale_dir.glob('*Screenshots')):
                 shutil.copytree(shots, images / shots.name)
     return previous.root / carried['path'], listing, tag
+
+
+def carried_collieglot_inputs(previous, work):
+    """Reuse the signed, previously verified Collieglot APK and listing from the frozen snapshot."""
+    return _carried_companion_inputs(previous, work, channels.COLLIEGLOT, previous.collieglot_release)
+
+
+def carried_speechdog_inputs(previous, work):
+    """Reuse the signed, previously verified SpeechDog APK and listing from the frozen snapshot."""
+    return _carried_companion_inputs(previous, work, channels.SPEECHDOG, previous.speechdog_release)
 
 
 def keystore_fingerprint(keystore):
@@ -464,6 +494,11 @@ def main():
     p.add_argument('--collieglot-tag', help='exact published Collieglot full release tag')
     p.add_argument('--collieglot-receipt', type=Path,
                    help='staged Collieglot receipt JSON binding APK digest and size')
+    p.add_argument('--speechdog-apk', type=Path)
+    p.add_argument('--speechdog-fastlane', type=Path)
+    p.add_argument('--speechdog-tag', help='exact published SpeechDog full release tag')
+    p.add_argument('--speechdog-receipt', type=Path,
+                   help='staged SpeechDog receipt JSON binding APK digest and size')
     p.add_argument('--migration-beta-sha256', help='approved digest of the new updater migration APK')
     p.add_argument('--previous-site',type=Path,
                    help='retain published immutable URLs from this frozen pre-build site snapshot')
@@ -503,6 +538,12 @@ def main():
         p.error('--collieglot-tag requires --collieglot-apk and --collieglot-fastlane')
     if a.collieglot_receipt and not a.collieglot_apk:
         p.error('--collieglot-receipt requires --collieglot-apk and --collieglot-fastlane')
+    if bool(a.speechdog_apk) != bool(a.speechdog_fastlane):
+        p.error('--speechdog-apk and --speechdog-fastlane are required together')
+    if a.speechdog_tag and not a.speechdog_apk:
+        p.error('--speechdog-tag requires --speechdog-apk and --speechdog-fastlane')
+    if a.speechdog_receipt and not a.speechdog_apk:
+        p.error('--speechdog-receipt requires --speechdog-apk and --speechdog-fastlane')
     site = Path(a.site)
     work = site.parent / 'fdroid-work'
     if site.exists() or work.exists():
@@ -544,6 +585,23 @@ def main():
         verify_collieglot_transition(previous.collieglot_release if previous else None,
                                     code, version, digest, collieglot_tag)
         collieglot_release = {'version_name': version, 'version_code': code}
+    speechdog_apk, speechdog_fastlane, speechdog_tag = a.speechdog_apk, a.speechdog_fastlane, a.speechdog_tag
+    if previous and previous.speechdog_release and not speechdog_apk:
+        speechdog_apk, speechdog_fastlane, speechdog_tag = carried_speechdog_inputs(
+            previous, site.parent / 'served-speechdog-inputs')
+    speechdog_release = None
+    if speechdog_apk:
+        code, version = apk_identity(speechdog_apk, Path(a.build_tools), channels.SPEECHDOG)
+        digest = sha256(speechdog_apk)
+        if a.speechdog_receipt:
+            receipt = json.loads(a.speechdog_receipt.read_text())
+            if (receipt.get('sha256') != digest or receipt.get('bytes') != speechdog_apk.stat().st_size
+                    or receipt.get('version_code') != code or receipt.get('version_name') != version
+                    or (speechdog_tag and receipt.get('tag') != speechdog_tag)):
+                raise ValueError('SpeechDog APK differs from its staged release receipt')
+        verify_speechdog_transition(previous.speechdog_release if previous else None,
+                                    code, version, digest, speechdog_tag)
+        speechdog_release = {'version_name': version, 'version_code': code}
     if a.migration_beta_sha256:
         previous_beta = previous.beta_release if previous else None
         if (not a.beta_apks or not previous_beta or
@@ -558,7 +616,9 @@ def main():
         fingerprint=fingerprint, beta_apk=beta_apk, beta_fastlane=beta_fastlane, beta_tag=beta_tag,
         previous_beta=previous.beta_release if previous else None,
         collieglot_apk=collieglot_apk, collieglot_fastlane=collieglot_fastlane,
-        collieglot_tag=collieglot_tag)
+        collieglot_tag=collieglot_tag,
+        speechdog_apk=speechdog_apk, speechdog_fastlane=speechdog_fastlane,
+        speechdog_tag=speechdog_tag)
     site_page.render(site, REPO_URL, fingerprint, channels.STABLE.apk_certificate,
                      f'{APP_RELEASES}{a.latest}/collie.apk', state='preview' if a.preview else 'active',
                      include_trailblazer=beta_release is not None)
@@ -573,6 +633,8 @@ def main():
         state['beta'] = beta_release
     if collieglot_release is not None:
         state['collieglot'] = collieglot_release
+    if speechdog_release is not None:
+        state['speechdog'] = speechdog_release
     if previous:
         native_keep = set(native_paths)
         for plan in a.keep_native_plan:

@@ -13,6 +13,9 @@ on:
       - distribution/collieglot_inputs.py
       - distribution/collieglot_served.py
       - distribution/collieglot-metadata/**
+      - distribution/speechdog_inputs.py
+      - distribution/speechdog_served.py
+      - distribution/speechdog-metadata/**
       - distribution/channel_profile.py
       - distribution/apk_match.py
       - distribution/retained_artifacts.py
@@ -75,6 +78,12 @@ jobs:
           python distribution/collieglot_inputs.py --apk "$RUNNER_TEMP/collieglot.apk" \
             --fastlane "$RUNNER_TEMP/collieglot-metadata" --build-tools "$bt" > "$RUNNER_TEMP/collieglot-inputs.json"
           echo "COLLIEGLOT_TAG=$(jq -er '.tag' "$RUNNER_TEMP/collieglot-inputs.json")" >> "$GITHUB_ENV"
+      - name: Stage the latest SpeechDog full release and listing
+        run: |
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          python distribution/speechdog_inputs.py --apk "$RUNNER_TEMP/speechdog.apk" \
+            --fastlane "$RUNNER_TEMP/speechdog-metadata" --build-tools "$bt" > "$RUNNER_TEMP/speechdog-inputs.json"
+          echo "SPEECHDOG_TAG=$(jq -er '.tag' "$RUNNER_TEMP/speechdog-inputs.json")" >> "$GITHUB_ENV"
       - name: Check the Beta candidate exactly as the feed would, and export its listing
         env:
           FORCE_BETA_VERIFY: ${{ inputs.force_beta_verify || false }}
@@ -111,6 +120,7 @@ jobs:
             ${{ runner.temp }}/beta-verified.json
             ${{ runner.temp }}/beta-metadata-inputs.json
             ${{ runner.temp }}/collieglot-inputs.json
+            ${{ runner.temp }}/speechdog-inputs.json
           if-no-files-found: error
           retention-days: 90
       - name: Build the site with a throwaway key
@@ -132,9 +142,11 @@ jobs:
             --previous-site "$RUNNER_TEMP/previous-site" --previous-baseline "$RUNNER_TEMP/deploy-baseline.json" \
             --collieglot-apk "$RUNNER_TEMP/collieglot.apk" --collieglot-fastlane "$RUNNER_TEMP/collieglot-metadata" \
             --collieglot-tag "$COLLIEGLOT_TAG" --collieglot-receipt "$RUNNER_TEMP/collieglot-inputs.json" \
+            --speechdog-apk "$RUNNER_TEMP/speechdog.apk" --speechdog-fastlane "$RUNNER_TEMP/speechdog-metadata" \
+            --speechdog-tag "$SPEECHDOG_TAG" --speechdog-receipt "$RUNNER_TEMP/speechdog-inputs.json" \
             "${beta_args[@]}" | tee "$RUNNER_TEMP/site-size.json"
           test ! -e "$RUNNER_TEMP/site/fdroid/beta"
-          jq -e '(.packages | keys) == ["im.collie.app", "im.collie.app.trailblazer", "org.collieglot.translator"]' \
+          jq -e '(.packages | keys) == ["im.collie.app", "im.collie.app.trailblazer", "im.collie.speechdog", "org.collieglot.translator"]' \
             "$RUNNER_TEMP/site/fdroid/repo/index-v2.json"
           grep -q 'Collie TrailBlazer (Beta)' "$RUNNER_TEMP/site/index.html"
       - name: Measure the Pages archive using the production tar options

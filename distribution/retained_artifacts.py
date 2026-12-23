@@ -34,7 +34,7 @@ ARCHIVE_INDEX_FILES = frozenset({'entry.jar', 'entry.json', 'index-v1.jar', 'ind
                                  'index-v2.json', 'index.jar', 'index.xml'})
 
 def route_profiles(route):
-    return (channels.STABLE, channels.BETA, channels.COLLIEGLOT) if route == STABLE_ROUTE else (channels.BETA,)
+    return (channels.STABLE, channels.BETA, channels.COLLIEGLOT, channels.SPEECHDOG) if route == STABLE_ROUTE else (channels.BETA,)
 
 
 def route_public_path(name, route):
@@ -45,7 +45,7 @@ def verify_route(root, files, route):
     """Read the signed canonical feed or its pre-migration Stable/Beta indexes."""
     profiles = route_profiles(route)
     if route == STABLE_ROUTE:
-        profiles = (channels.STABLE,) + tuple(profile for profile in (channels.BETA, channels.COLLIEGLOT)
+        profiles = (channels.STABLE,) + tuple(profile for profile in (channels.BETA, channels.COLLIEGLOT, channels.SPEECHDOG)
             if any(name.startswith(route + profile.package + '_') and apk_code(name) is not None
                    for name in files))
     primary, *additional = profiles
@@ -182,6 +182,7 @@ class PreviousSite:
     inventory_record: dict
     beta_release: dict | None
     collieglot_release: dict | None = None
+    speechdog_release: dict | None = None
 
     def retained_files(self, current=frozenset(), native_keep=None):
         """Select immutable legacy files and move retained Beta APKs to the canonical path."""
@@ -243,6 +244,7 @@ def load_previous_site(snapshot, baseline, *, parse_inventory, byte_limit=SITE_L
     verify_snapshot(previous, byte_limit=byte_limit)
     beta_release = None
     collieglot_release = None
+    speechdog_release = None
     for route in (STABLE_ROUTE, BETA_ROUTE):
         names = {name[len(route):] for name in files if name.startswith(route)}
         if not names:
@@ -271,7 +273,11 @@ def load_previous_site(snapshot, baseline, *, parse_inventory, byte_limit=SITE_L
                 code, version, digest, filename, _ = max(versions, key=lambda row: row[0])
                 collieglot_release = {'version_name': version, 'version_code': code, 'sha256': digest,
                                      'path': route + filename}
-    return PreviousSite(snapshot, files, previous.inventory_record, beta_release, collieglot_release)
+            if profile == channels.SPEECHDOG:
+                code, version, digest, filename, _ = max(versions, key=lambda row: row[0])
+                speechdog_release = {'version_name': version, 'version_code': code, 'sha256': digest,
+                                     'path': route + filename}
+    return PreviousSite(snapshot, files, previous.inventory_record, beta_release, collieglot_release, speechdog_release)
 
 
 def inventory_bytes(files):

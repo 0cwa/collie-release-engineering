@@ -48,6 +48,14 @@ COLLIEGLOT = ChannelProfile(
     repository_certificate=REPOSITORY_CERTIFICATE, source_branch='master',
 )
 
+SPEECHDOG = ChannelProfile(
+    name='speechdog', package='im.collie.speechdog', app_title='SpeechDog',
+    tag_prefix='v', apk_asset='speechdog-{version}.apk',
+    repository_url=REPOSITORY_URL, metadata_dir='distribution/speechdog-metadata',
+    apk_certificate='391eb53010c70306c918f54d98df3a239680ab6b564ef7d2ada450334ef74962',
+    repository_certificate=REPOSITORY_CERTIFICATE, source_branch='main',
+)
+
 
 def require_trusted(profile: ChannelProfile) -> None:
     if not profile.repository_certificate:
