@@ -1,0 +1,13 @@
+Categories:
+  - Writing
+License: Apache-2.0
+Name: SpeechDog
+AuthorName: Collie
+WebSite: https://github.com/0cwa/SpeechDog
+SourceCode: https://github.com/0cwa/SpeechDog
+IssueTracker: https://github.com/0cwa/SpeechDog/issues
+Changelog: https://github.com/0cwa/SpeechDog/releases
+AllowedAPKSigningKeys:
+  - '391eb53010c70306c918f54d98df3a239680ab6b564ef7d2ada450334ef74962'
+AutoUpdateMode: None
+UpdateCheckMode: None
