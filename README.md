@@ -48,6 +48,7 @@ keys and live GitHub Pages or F-Droid publishing access.
 - [collie-barkup](https://github.com/0cwa/collie-barkup)
 - [collie-howl](https://github.com/0cwa/collie-howl)
 - [Collieglot](https://github.com/0cwa/Collieglot)
+- [SpeechDog](https://github.com/0cwa/SpeechDog)
 
 ## Community and contributing
 
