@@ -6,14 +6,39 @@
       "repository": "signalapp/Signal-Android",
       "route": "upstream-merge",
       "discovery_ref": "refs/tags/v*",
-      "provenance": "https://github.com/0cwa/collieim-android/blob/main/docs/VERIFY.md#verify-an-upstream-merge"
+      "provenance": "https://github.com/0cwa/collieim-android/blob/main/docs/VERIFY.md#verify-an-upstream-merge",
+      "app_key": "android",
+      "app_repo": "0cwa/collieim-android",
+      "default_branch": "main",
+      "merge_command": "python3 tooling/upstream/merge-upstream.py signal <ref> --expected-commit <sha>",
+      "removals_manifests": [
+        "tooling/upstream/signal-donation-removals.json",
+        "tooling/upstream/persistent-removals.json"
+      ],
+      "trailers": [
+        "Upstream"
+      ],
+      "require_layer_upgrade": true
     },
     {
       "id": "molly",
       "repository": "mollyim/mollyim-android",
       "route": "upstream-merge",
       "discovery_ref": "refs/heads/*",
-      "provenance": "https://github.com/0cwa/collieim-android/blob/main/docs/VERIFY.md#verify-an-upstream-merge"
+      "provenance": "https://github.com/0cwa/collieim-android/blob/main/docs/VERIFY.md#verify-an-upstream-merge",
+      "app_key": "android",
+      "app_repo": "0cwa/collieim-android",
+      "default_branch": "main",
+      "depends_after": "signal",
+      "merge_command": "python3 tooling/upstream/merge-upstream.py molly <ref> --expected-commit <sha>",
+      "removals_manifests": [
+        "tooling/upstream/signal-donation-removals.json",
+        "tooling/upstream/persistent-removals.json"
+      ],
+      "trailers": [
+        "Upstream"
+      ],
+      "require_layer_upgrade": true
     },
     {
       "id": "signal-foss",
@@ -58,6 +83,73 @@
         }
       },
       "ledger": "backchannel/review.json"
+    },
+    {
+      "id": "signal-desktop",
+      "repository": "signalapp/Signal-Desktop",
+      "route": "upstream-merge",
+      "discovery_ref": "refs/tags/v*",
+      "provenance": "https://github.com/0cwa/Collie-Desktop/blob/main/tooling/upstream/README.md",
+      "app_key": "desktop",
+      "app_repo": "0cwa/Collie-Desktop",
+      "default_branch": "main",
+      "track_branch": "main",
+      "trailers": [
+        "Signal-Upstream",
+        "Upstream"
+      ],
+      "require_layer_upgrade": false
+    },
+    {
+      "id": "offline-translator",
+      "repository": "DavidVentura/offline-translator",
+      "route": "upstream-merge",
+      "discovery_ref": "refs/tags/v*",
+      "provenance": "https://github.com/0cwa/Collieglot/blob/master/tooling/upstream/merge.py",
+      "app_key": "collieglot",
+      "app_repo": "0cwa/Collieglot",
+      "default_branch": "master",
+      "track_branch": "master",
+      "fork_base": "210261853a5d8a35bbceb08e83591a53a1a03756",
+      "removals_manifests": [
+        "tooling/upstream/persistent-removals.json"
+      ],
+      "trailers": [
+        "Upstream"
+      ],
+      "require_layer_upgrade": false
+    },
+    {
+      "id": "android-transcribe-app",
+      "repository": "notune/android_transcribe_app",
+      "route": "upstream-merge",
+      "discovery_ref": "refs/tags/v*",
+      "provenance": "https://github.com/0cwa/SpeechDog",
+      "app_key": "speechdog",
+      "app_repo": "0cwa/SpeechDog",
+      "default_branch": "main",
+      "track_branch": "main",
+      "fork_base": "2e1239814d187845d907996437c5879f6b594d86",
+      "trailers": [
+        "Upstream"
+      ],
+      "require_layer_upgrade": false
+    },
+    {
+      "id": "mollysocket",
+      "repository": "mollyim/mollysocket",
+      "route": "upstream-merge",
+      "discovery_ref": "refs/heads/main",
+      "provenance": "https://github.com/0cwa/colliesocket",
+      "app_key": "colliesocket",
+      "app_repo": "0cwa/colliesocket",
+      "default_branch": "main",
+      "track_branch": "main",
+      "fork_base": "f1e10c97d4644df4d326b9d7dedb160b297d41ca",
+      "trailers": [
+        "Upstream"
+      ],
+      "require_layer_upgrade": false
     }
   ]
 }

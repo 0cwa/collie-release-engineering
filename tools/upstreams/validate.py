@@ -24,10 +24,28 @@ APP_MERGE_PROVENANCE = (
     "https://github.com/0cwa/collieim-android/blob/main/"
     "docs/VERIFY.md#verify-an-upstream-merge"
 )
-# These are the repositories supported by the app's upstream-merge verifier.
+# Repositories supported by each downstream Collie app's upstream tracking contract.
 MERGE_DISCOVERY_REFS = {
     "signalapp/signal-android": "refs/tags/v*",
     "mollyim/mollyim-android": "refs/heads/*",
+    "signalapp/signal-desktop": "refs/tags/v*",
+    "davidventura/offline-translator": "refs/tags/v*",
+    "notune/android_transcribe_app": "refs/tags/v*",
+    "mollyim/mollysocket": "refs/heads/main",
+}
+ANDROID_MERGE_SOURCES = {"signalapp/signal-android", "mollyim/mollyim-android"}
+ALLOWED_TRAILERS = {"Upstream", "Signal-Upstream"}
+MERGE_OPTIONAL_FIELDS = {
+    "app_key",
+    "app_repo",
+    "default_branch",
+    "track_branch",
+    "fork_base",
+    "removals_manifests",
+    "depends_after",
+    "merge_command",
+    "trailers",
+    "require_layer_upgrade",
 }
 
 
@@ -196,20 +214,74 @@ def historical_provenance(root, value, label):
             f"{label} file {value} is missing from the checkout and {ARCHIVE_REF}")
 
 
+def validate_merge_metadata(source, label):
+    if "app_key" in source:
+        identifier(source["app_key"], label + " app_key")
+    if "app_repo" in source:
+        app_repo = source["app_repo"]
+        require(isinstance(app_repo, str) and REPOSITORY.fullmatch(app_repo),
+                label + " app_repo must be owner/name")
+    if "default_branch" in source:
+        target_branch(source["default_branch"], label + " default_branch")
+    if "track_branch" in source:
+        target_branch(source["track_branch"], label + " track_branch")
+    if "fork_base" in source:
+        sha(source["fork_base"], label + " fork_base")
+    if "removals_manifests" in source:
+        manifests = source["removals_manifests"]
+        require(isinstance(manifests, list) and bool(manifests),
+                label + " removals_manifests must be a nonempty list")
+        for manifest in manifests:
+            relative_path(manifest, label + " removals_manifests")
+        require(len(set(manifests)) == len(manifests),
+                label + " removals_manifests contains duplicates")
+    if "depends_after" in source:
+        identifier(source["depends_after"], label + " depends_after")
+        require(source["depends_after"] != source["id"],
+                label + " cannot depend on itself")
+    if "merge_command" in source:
+        text(source["merge_command"], label + " merge_command")
+    if "trailers" in source:
+        trailers = source["trailers"]
+        require(isinstance(trailers, list) and bool(trailers),
+                label + " trailers must be a nonempty list")
+        for trailer in trailers:
+            require(isinstance(trailer, str) and trailer in ALLOWED_TRAILERS,
+                    label + " trailers contains unsupported trailer")
+        require(len(set(trailers)) == len(trailers),
+                label + " trailers contains duplicates")
+    if "require_layer_upgrade" in source:
+        require(type(source["require_layer_upgrade"]) is bool,
+                label + " require_layer_upgrade must be a boolean")
+
+
 def validate_route(source, label, root):
     route = source["route"]
     require(isinstance(route, str) and route in ROUTES, label + " route is invalid")
     if route == "upstream-merge":
         require("snapshot" not in source and "ledger" not in source,
                 label + " upstream-merge uses app provenance, not a snapshot or ledger")
-        require(source.get("provenance") == APP_MERGE_PROVENANCE,
-                label + " upstream-merge must refer to the app's verified upstream merge provenance")
         identity = repository_identity(source["repository"])
         require(identity in MERGE_DISCOVERY_REFS,
                 label + " repository is not supported by the app upstream-merge verifier")
+        if identity in ANDROID_MERGE_SOURCES:
+            require(source.get("provenance") == APP_MERGE_PROVENANCE,
+                    label + " upstream-merge must refer to the app's verified upstream merge provenance")
+        else:
+            prov = source.get("provenance")
+            app_repo = source.get("app_repo")
+            require(isinstance(app_repo, str) and REPOSITORY.fullmatch(app_repo),
+                    label + " upstream-merge requires app_repo")
+            prefix = f"https://github.com/{app_repo}"
+            require(isinstance(prov, str) and (prov == prefix or prov.startswith(prefix + "/")),
+                    label + " upstream-merge provenance must point to its app_repo on GitHub")
         require(source["discovery_ref"] == MERGE_DISCOVERY_REFS[identity],
-                label + " upstream-merge discovery must cover Signal tags or Molly branches; select an exact ref per operation")
+                label + " upstream-merge discovery must match the configured pattern; select an exact ref per operation")
+        validate_merge_metadata(source, label)
         return
+
+    for field in MERGE_OPTIONAL_FIELDS:
+        require(field not in source, label + f" {field} is only valid for upstream-merge sources")
 
     require("snapshot" in source, label + " route requires a pinned snapshot")
     snapshot = source["snapshot"]
@@ -248,9 +320,10 @@ def validate(root=ROOT):
     ids = set()
     repositories = set()
     ledgers = set()
+    depends = []
     for source in data["sources"]:
         keys(source, {"id", "repository", "route", "discovery_ref"},
-             {"provenance", "snapshot", "ledger"}, "source")
+             {"provenance", "snapshot", "ledger"} | MERGE_OPTIONAL_FIELDS, "source")
         identifier(source["id"], "source id")
         label = "source " + source["id"]
         require(source["id"] not in ids, label + " is duplicated")
@@ -260,6 +333,8 @@ def validate(root=ROOT):
         require(repository_identity(repository) not in repositories, label + " repository is duplicated")
         repositories.add(repository_identity(repository))
         validate_route(source, label, root)
+        if "depends_after" in source:
+            depends.append((label, source["depends_after"]))
         if "ledger" in source:
             require("snapshot" in source, label + " ledger requires a pinned snapshot")
             relative_path(source["ledger"], label + " ledger path")
@@ -268,6 +343,8 @@ def validate(root=ROOT):
             require(path not in ledgers, label + " ledger is shared by multiple sources")
             ledgers.add(path)
             validate_ledger(read_json(path), source)
+    for label, target in depends:
+        require(target in ids, label + f" depends_after unknown source {target}")
     return len(ids), len(ledgers)
 
 
