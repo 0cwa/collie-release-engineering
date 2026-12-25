@@ -1,0 +1,85 @@
+name: Upstream status issue
+on:
+  schedule:
+    - cron: "31 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Print planned update without creating, editing, commenting on, or locking the issue"
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: upstream-status-issue
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/collieim-android
+          ref: main
+          fetch-depth: 0
+          path: checkouts/android
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/Collie-Desktop
+          ref: main
+          fetch-depth: 0
+          path: checkouts/desktop
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/Collieglot
+          ref: master
+          fetch-depth: 0
+          path: checkouts/collieglot
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/SpeechDog
+          ref: main
+          fetch-depth: 0
+          path: checkouts/speechdog
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/colliesocket
+          ref: main
+          fetch-depth: 0
+          path: checkouts/colliesocket
+          persist-credentials: false
+      - name: Expose checked-out tips as origin default branches
+        run: |
+          git -C checkouts/android update-ref refs/remotes/origin/main HEAD
+          git -C checkouts/desktop update-ref refs/remotes/origin/main HEAD
+          git -C checkouts/collieglot update-ref refs/remotes/origin/master HEAD
+          git -C checkouts/speechdog update-ref refs/remotes/origin/main HEAD
+          git -C checkouts/colliesocket update-ref refs/remotes/origin/main HEAD
+      - name: Sync rolling upstream status issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          args=(
+            --repo "${{ github.repository }}"
+            --forecast
+            --checkout "android=$PWD/checkouts/android"
+            --checkout "desktop=$PWD/checkouts/desktop"
+            --checkout "collieglot=$PWD/checkouts/collieglot"
+            --checkout "speechdog=$PWD/checkouts/speechdog"
+            --checkout "colliesocket=$PWD/checkouts/colliesocket"
+          )
+          if [[ "${{ inputs.dry_run }}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python3 repo/tools/upstreams/sync_issue.py "${args[@]}"

@@ -62,14 +62,27 @@ class UpstreamSourcesTest(unittest.TestCase):
         return registry.validate(self.root)
 
     def test_checked_in_routes_preserve_source_identity_and_historical_pins(self):
-        self.assertEqual(registry.validate(ROOT), (5, 2))
+        self.assertEqual(registry.validate(ROOT), (9, 2))
         self.assertEqual({source["id"]: source["route"] for source in self.sources["sources"]}, {
             "signal": "upstream-merge",
             "molly": "upstream-merge",
             "johanw666": "selective-feature",
             "backchannel": "selective-feature",
             "signal-foss": "historical-only",
+            "signal-desktop": "upstream-merge",
+            "offline-translator": "upstream-merge",
+            "android-transcribe-app": "upstream-merge",
+            "mollysocket": "upstream-merge",
         })
+        self.assertEqual(self.source("signal")["app_repo"], "0cwa/collieim-android")
+        self.assertEqual(self.source("molly")["depends_after"], "signal")
+        self.assertEqual(self.source("signal-desktop")["app_repo"], "0cwa/Collie-Desktop")
+        self.assertEqual(self.source("signal-desktop")["trailers"], ["Signal-Upstream", "Upstream"])
+        self.assertEqual(self.source("offline-translator")["default_branch"], "master")
+        self.assertEqual(self.source("offline-translator")["fork_base"], "210261853a5d8a35bbceb08e83591a53a1a03756")
+        self.assertEqual(self.source("android-transcribe-app")["fork_base"], "2e1239814d187845d907996437c5879f6b594d86")
+        self.assertEqual(self.source("mollysocket")["fork_base"], "f1e10c97d4644df4d326b9d7dedb160b297d41ca")
+        self.assertEqual(self.source("mollysocket")["discovery_ref"], "refs/heads/main")
         self.assertEqual(self.source("johanw666")["discovery_ref"], "refs/tags/*-JW")
         self.assertEqual(self.source("johanw666")["snapshot"], {
             "ref": "refs/tags/v8.39.1.1-JW",
@@ -111,7 +124,7 @@ class UpstreamSourcesTest(unittest.TestCase):
     def test_validation_needs_no_network_or_git_process(self):
         with mock.patch("socket.create_connection", side_effect=AssertionError("network access")), \
                 mock.patch("subprocess.Popen", side_effect=AssertionError("external process")):
-            self.assertEqual(self.validate(), (5, 2))
+            self.assertEqual(self.validate(), (9, 2))
 
     def test_duplicate_json_keys_are_rejected(self):
         self.write()
@@ -209,7 +222,7 @@ class UpstreamSourcesTest(unittest.TestCase):
             self.validate()
         git("-c", "tag.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "tag", "-a", "archive/patch-forest", "-m", "Historical provenance fixture")
-        self.assertEqual(self.validate(), (5, 2))
+        self.assertEqual(self.validate(), (9, 2))
 
     def test_historical_source_cannot_become_a_feature_import(self):
         historical = self.source("signal-foss")
@@ -261,7 +274,7 @@ class UpstreamSourcesTest(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 source["discovery_ref"] = pattern
                 source["snapshot"]["ref"] = ref
-                self.assertEqual(self.validate(), (5, 2))
+                self.assertEqual(self.validate(), (9, 2))
 
     def test_selective_discovery_rejects_invalid_ref_patterns(self):
         source = self.source("johanw666")
@@ -276,14 +289,14 @@ class UpstreamSourcesTest(unittest.TestCase):
         for cased in ("Johanw666/Signal-Android", "johanw666/signal-android", "JOHANW666/SIGNAL-ANDROID"):
             with self.subTest(repository=cased, accepted=True):
                 self.source("johanw666")["repository"] = cased
-                self.assertEqual(self.validate(), (5, 2))
+                self.assertEqual(self.validate(), (9, 2))
                 self.source("johanw666")["repository"] = "johanw666/Signal-Android"
         for cased in ("SignalApp/signal-android", "MOLLYIM/Mollyim-Android"):
             with self.subTest(repository=cased, merge=True):
                 source = self.source("signal" if cased.lower().startswith("signal") else "molly")
                 original = source["repository"]
                 source["repository"] = cased
-                self.assertEqual(self.validate(), (5, 2))
+                self.assertEqual(self.validate(), (9, 2))
                 source["repository"] = original
         for cased in ("SIGNALAPP/Signal-android", "signalapp/signal-android"):
             with self.subTest(repository=cased, duplicate=True):
@@ -321,9 +334,9 @@ class UpstreamSourcesTest(unittest.TestCase):
             self.validate()
 
     def test_selected_review_does_not_require_an_integration(self):
-        self.assertEqual(self.validate(), (5, 2))
+        self.assertEqual(self.validate(), (9, 2))
         self.ledger["features"][0]["application"]["pr"] = "https://github.com/0cwa/collieim-android/pull/123"
-        self.assertEqual(self.validate(), (5, 2))
+        self.assertEqual(self.validate(), (9, 2))
 
     def test_history_is_separate_from_latest_proposal_and_attribution(self):
         feature = self.ledger["features"][0]
@@ -331,7 +344,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         feature["integration_history"] = [history]
         feature["application"] = {"layer": "replacement-feature", "pr": "https://github.com/0cwa/collieim-android/pull/456"}
         feature["integration"] = "inspired"
-        self.assertEqual(self.validate(), (5, 2))
+        self.assertEqual(self.validate(), (9, 2))
         self.assertEqual(history["layer"], "example-feature")
         self.assertEqual(history["integration"], "adapted")
 
@@ -344,7 +357,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         self.ledger["reviewed_head"] = "f" * 40
         self.ledger["reviewed_date"] = "2026-11-22"
         feature["upstream_commits"] = ["e" * 40]
-        self.assertEqual(self.validate(), (5, 2))
+        self.assertEqual(self.validate(), (9, 2))
         self.assertEqual(history["source_head"], old_source)
 
     def test_later_review_decisions_can_retain_historical_integrations(self):
@@ -354,7 +367,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         for status in ("deferred", "rejected", "already-present"):
             with self.subTest(status=status):
                 feature["status"] = status
-                self.assertEqual(self.validate(), (5, 2))
+                self.assertEqual(self.validate(), (9, 2))
 
     def test_legacy_adoption_and_global_app_commit_are_rejected(self):
         feature = self.ledger["features"][0]
@@ -382,7 +395,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         for target in ("main", "trailblazer-beta", "release/next"):
             with self.subTest(valid=target):
                 record["target_branch"] = target
-                self.assertEqual(self.validate(), (5, 2))
+                self.assertEqual(self.validate(), (9, 2))
         for target in ("", None, "refs/heads/main", "refs/tags/v8.36.0", "*",
                        "main beta", "../main", "HEAD", "@", "-main", "a" * 40, "A" * 40):
             with self.subTest(invalid=target):
@@ -394,7 +407,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         feature = self.ledger["features"][0]
         feature["integration_history"] = [self.integration_record(), self.integration_record("trailblazer-beta", 456)]
         feature["integration_history"][1]["merge_commit"] = "c" * 40
-        self.assertEqual(self.validate(), (5, 2))
+        self.assertEqual(self.validate(), (9, 2))
         feature["integration_history"][0]["currently_included"] = True
         with self.assertRaisesRegex(registry.RegistryError, "unknown fields"):
             self.validate()
@@ -429,7 +442,7 @@ class UpstreamSourcesTest(unittest.TestCase):
         feature["integration_history"] = [history]
         for integration in ("direct", "adapted", "inspired"):
             feature["integration"] = history["integration"] = integration
-            self.assertEqual(self.validate(), (5, 2))
+            self.assertEqual(self.validate(), (9, 2))
         for record in (feature, history):
             with self.subTest(record=record):
                 record["integration"] = "imported"
@@ -476,6 +489,41 @@ class UpstreamSourcesTest(unittest.TestCase):
         self.ledger["features"][0]["upstream_commit"] = "e" * 40
         with self.assertRaisesRegex(registry.RegistryError, "unknown fields"):
             self.validate()
+
+    def test_merge_metadata_validation_rules(self):
+        molly = self.source("molly")
+        molly["depends_after"] = "molly"
+        with self.assertRaisesRegex(registry.RegistryError, "depend on itself"):
+            self.validate()
+        molly["depends_after"] = "missing-source"
+        with self.assertRaisesRegex(registry.RegistryError, "unknown source"):
+            self.validate()
+        molly["depends_after"] = "signal"
+
+        desktop = self.source("signal-desktop")
+        original_prov = desktop["provenance"]
+        desktop["provenance"] = "https://github.com/evil/repo"
+        with self.assertRaisesRegex(registry.RegistryError, "app_repo on GitHub"):
+            self.validate()
+        desktop["provenance"] = original_prov
+
+        desktop["trailers"] = ["Invalid-Trailer"]
+        with self.assertRaisesRegex(registry.RegistryError, "unsupported trailer"):
+            self.validate()
+        desktop["trailers"] = ["Signal-Upstream", "Upstream"]
+
+        collieglot = self.source("offline-translator")
+        collieglot["fork_base"] = "shortsha"
+        with self.assertRaisesRegex(registry.RegistryError, "full lowercase commit SHA"):
+            self.validate()
+        collieglot["fork_base"] = "210261853a5d8a35bbceb08e83591a53a1a03756"
+
+        johan = self.source("johanw666")
+        johan["app_repo"] = "0cwa/collieim-android"
+        with self.assertRaisesRegex(registry.RegistryError, "only valid for upstream-merge"):
+            self.validate()
+        del johan["app_repo"]
+        self.assertEqual(self.validate(), (9, 2))
 
 
 if __name__ == "__main__":
