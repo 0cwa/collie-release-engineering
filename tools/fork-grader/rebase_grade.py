@@ -49,6 +49,7 @@ JS_SIDE_EFFECT_IMPORT_RE = re.compile(r"""^[ \t]*import\s+['"]([^'"\r\n]+)['"]""
 JS_REQUIRE_RE = re.compile(r"""\brequire\(\s*['"]([^'"\r\n]+)['"]\s*\)""")
 JS_DYNAMIC_IMPORT_RE = re.compile(r"""\bimport\(\s*['"]([^'"\r\n]+)['"]\s*\)""")
 RUST_CRATE_RE = re.compile(r"\bcrate::([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)")
+RUST_CRATE_BRACE_RE = re.compile(r"\bcrate::\{([^{}]+)\}")
 UNAVAILABLE = "Grade unavailable; see the log for the cause"
 SHALLOW = (
     "Shallow history; fetch the full history first: "
@@ -342,20 +343,20 @@ def _resolve_waiting_upstreams(fp, origin: str, waiting_upstreams) -> dict[str, 
     return resolved
 
 
-def run_live_replay(fp, base: str, head: str, waiting: dict[str, tuple[str, str]]) -> dict[str, dict]:
-    """Compare ``base`` vs ``head`` merged with each waiting upstream commit."""
+def run_live_replay(fp, origin: str, head: str, waiting: dict[str, tuple[str, str]]) -> dict[str, dict]:
+    """Compare ``origin`` (merge-base) vs ``head`` merged with each waiting upstream commit."""
     results: dict[str, dict] = {}
     for kind, (ref_label, sha) in waiting.items():
         try:
-            base_tree, base_conflicts = merge_tree_conflicts(fp.REPO, base, sha)
+            origin_tree, origin_conflicts = merge_tree_conflicts(fp.REPO, origin, sha)
             head_tree, head_conflicts = merge_tree_conflicts(fp.REPO, head, sha)
-            added_paths = sorted(head_conflicts - base_conflicts)
-            magnitude = conflict_magnitude(fp, base_tree, head_tree, base_conflicts, head_conflicts)
+            added_paths = sorted(head_conflicts - origin_conflicts)
+            magnitude = conflict_magnitude(fp, origin_tree, head_tree, origin_conflicts, head_conflicts)
             results[kind] = {
                 "ref": ref_label,
                 "commit": sha,
                 "added_conflict_paths": added_paths,
-                "base_conflict_count": len(base_conflicts),
+                "base_conflict_count": len(origin_conflicts),
                 "head_conflict_count": len(head_conflicts),
                 "added_conflict_lines": int(magnitude["totals"]["added_body_lines"]),
                 "status": "ok",
@@ -401,6 +402,9 @@ def _match_jvm_imports(text: str, by_basename, by_dirname) -> set[str]:
             tail = "/" + pkg_path
             for p, dirname in by_dirname.get(parts[-1], ()):
                 if dirname == pkg_path or dirname.endswith(tail):
+                    matched.add(p)
+            for p, stem in by_basename.get(parts[-1], ()):
+                if stem == pkg_path or stem.endswith(tail):
                     matched.add(p)
             continue
         # Walk up nested/static member segments while keeping at least 2 path segments.
@@ -472,8 +476,14 @@ def _match_rust_imports(text: str, importer_path: str, all_paths: set[str]) -> s
     src_root = _rust_src_root(importer_path)
     if src_root is None:
         return set()
+    exprs = list(RUST_CRATE_RE.findall(text))
+    for body in RUST_CRATE_BRACE_RE.findall(text):
+        for item in body.split(","):
+            match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", item.strip())
+            if match and match[1] != "self":
+                exprs.append(match[1])
     matched: set[str] = set()
-    for expr in RUST_CRATE_RE.findall(text):
+    for expr in exprs:
         parts = expr.split("::")
         for length in range(len(parts), 0, -1):
             rel = "/".join(parts[:length])
@@ -740,7 +750,7 @@ def analyze(fp, base, head, cache=None, config=None, waiting_upstreams=None):
             "reason": reason,
         }
     active_waiting = _resolve_waiting_upstreams(fp, origin, waiting_upstreams)
-    live_replay = run_live_replay(fp, base, head, active_waiting) if active_waiting else {}
+    live_replay = run_live_replay(fp, origin, head, active_waiting) if active_waiting else {}
     owned_coupling = analyze_owned_coupling(fp, head, owned_existing_paths, all_paths, refs, active_waiting)
 
     result = {

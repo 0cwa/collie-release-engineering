@@ -1063,6 +1063,19 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
         self.assertIn("7 conflicting files", rendered_many)
         self.assertIn("and 2 more", rendered_many)
 
+        # 7) Behind-base PR must compare against origin (merge-base), not advanced base.
+        self.git("checkout", "-b", "fork-main-advanced", self.fork_base)
+        self.write("ts/preexisting.ts", "export const pre = 'upstream-next';\nexport const keep = 1;\n")
+        base_advanced = self.commit("resolve preexisting conflict on base branch")
+        report_behind = grade.analyze(fp, base_advanced, head_clean, config=self.cfg, waiting_upstreams=waiting)
+        live_behind = report_behind["live_replay"]["signal"]
+        self.assertEqual(report_behind["origin"], self.fork_base)
+        self.assertEqual(live_behind["status"], "ok")
+        self.assertEqual(live_behind["base_conflict_count"], 1)
+        self.assertEqual(live_behind["head_conflict_count"], 1)
+        self.assertEqual(live_behind["added_conflict_paths"], [])
+        self.assertEqual(live_behind["added_conflict_lines"], 0)
+
     def test_owned_file_coupling_jvm_ts_rust_and_ungraded_invariance(self):
         self.git("checkout", "-b", "pr/owned-coupling", self.fork_base)
         self.write(
@@ -1154,6 +1167,40 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
         self.assertIn(
             "- Owned-file coupling (ungraded): 3 Collie-owned files import 6 upstream modules (0 changed in waiting Signal Desktop v8.40.1).",
             rendered_zero,
+        )
+
+    def test_jvm_class_wildcard_and_rust_braced_imports(self):
+        all_paths = {
+            "app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java",
+            "app/src/main/kotlin/dev/notune/transcribe/api/TranscribeApi.kt",
+            "crates/core/src/crypto/mod.rs",
+            "crates/core/src/config.rs",
+        }
+        jvm_index = grade._build_jvm_indexes(all_paths)
+        jvm_matches = grade._match_jvm_imports(
+            "import static org.thoughtcrime.securesms.util.TextSecurePreferences.*\n"
+            "import dev.notune.transcribe.api.TranscribeApi.*\n",
+            *jvm_index,
+        )
+        self.assertEqual(
+            jvm_matches,
+            {
+                "app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java",
+                "app/src/main/kotlin/dev/notune/transcribe/api/TranscribeApi.kt",
+            },
+        )
+
+        rust_matches = grade._match_rust_imports(
+            "use crate::{self, crypto::keys, config::MODE};\n",
+            "crates/core/src/collie_ext.rs",
+            all_paths,
+        )
+        self.assertEqual(
+            rust_matches,
+            {
+                "crates/core/src/crypto/mod.rs",
+                "crates/core/src/config.rs",
+            },
         )
 
     def test_cli_flags_and_env_var_on_rebase_grade_and_pr_report(self):
