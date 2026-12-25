@@ -40,6 +40,7 @@ SOURCE_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 ISSUE_URL_NUM_RE = re.compile(r"/issues/([1-9][0-9]*)\Z")
 MAX_DISPLAY_PATHS = 20
+MAX_PATH_LEN = 200
 
 
 def sanitize_sha(value):
@@ -54,7 +55,7 @@ def sanitize_short_sha(value):
 
 
 def sanitize_ref(value):
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value or value.startswith("-"):
         return "[redacted-ref]"
     if not REF_RE.fullmatch(value) or ".." in value:
         return "[redacted-ref]"
@@ -62,17 +63,13 @@ def sanitize_ref(value):
 
 
 def sanitize_path(value):
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or not value or len(value) > MAX_PATH_LEN:
         return "[redacted-path]"
-    # Reject control characters, newlines, backticks, and @mentions outright.
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    if value.startswith("-") or ".." in value.split("/"):
         return "[redacted-path]"
-    if any(ch in value for ch in ("`", "@", "\r", "\n")):
+    if not SAFE_PATH_RE.fullmatch(value):
         return "[redacted-path]"
-    if SAFE_PATH_RE.fullmatch(value):
-        return value
-    # Escape markdown-significant punctuation for otherwise ordinary filenames.
-    return re.sub(r"[\[\]()<>|\\]", "?", value)
+    return value
 
 
 def sanitize_source_id(value):
@@ -89,6 +86,12 @@ def sanitize_repo(value):
 
 def _safe_int(value):
     return int(value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _safe_count_label(value):
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return str(value)
+    return "unknown"
 
 
 def _short_tag(ref):
@@ -159,7 +162,13 @@ def discover_open_upgrade_prs(app_repos, source_ids_by_repo, gh=run_gh):
         for pr in pulls:
             if not isinstance(pr, dict):
                 continue
-            head = pr.get("head") or {}
+            head = pr.get("head")
+            if not isinstance(head, dict):
+                continue
+            head_repo = head.get("repo")
+            head_full_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+            if not isinstance(head_full_name, str) or head_full_name.lower() != safe_repo.lower():
+                continue
             head_ref = head.get("ref")
             num = pr.get("number")
             if not isinstance(head_ref, str) or type(num) is not int or num <= 0:
@@ -177,19 +186,36 @@ def discover_open_upgrade_prs(app_repos, source_ids_by_repo, gh=run_gh):
     return locks, errors
 
 
-def compute_actionable_state(report):
-    """Map each actionable upstream-merge source ID to its validated full candidate SHA."""
+def compute_actionable_state(report, previous_state=None):
+    """Map each actionable upstream-merge source ID to its validated full candidate SHA.
+
+    Preserves prior SHAs from `previous_state` for sources that errored so a
+    transient fetch failure does not trigger duplicate comments on recovery.
+    """
     state = {}
+    previous_state = previous_state or {}
     for source in report.get("sources", []):
-        if source.get("route") != "upstream-merge" or "error" in source:
+        if source.get("route") != "upstream-merge":
+            continue
+        sid = sanitize_source_id(source.get("id"))
+        if sid == "[invalid-id]":
+            continue
+        if "error" in source:
+            prior = previous_state.get(sid)
+            if isinstance(prior, str) and SHA_RE.fullmatch(prior):
+                state[sid] = prior
             continue
         if source.get("relevance") != "actionable":
             continue
-        sid = sanitize_source_id(source.get("id"))
         cand_sha = sanitize_sha((source.get("candidate") or {}).get("commit"))
-        if sid != "[invalid-id]" and cand_sha != "[invalid-sha]":
+        if cand_sha != "[invalid-sha]":
             state[sid] = cand_sha
     return dict(sorted(state.items()))
+
+
+def _replace_state_marker(body, state):
+    state_json = json.dumps(state, sort_keys=True, separators=(",", ":"))
+    return STATE_RE.sub(f"<!-- collie-upstream-state: {state_json} -->", body, count=1)
 
 
 def parse_recorded_state(body):
@@ -229,10 +255,10 @@ def _status_label(source):
     return "Behind"
 
 
-def build_body(report, *, pr_locks=None, checked_at=None):
+def build_body(report, *, pr_locks=None, checked_at=None, previous_state=None):
     """Render a strictly sanitized rolling status issue body."""
     pr_locks = pr_locks or {}
-    state = compute_actionable_state(report)
+    state = compute_actionable_state(report, previous_state=previous_state)
     state_json = json.dumps(state, sort_keys=True, separators=(",", ":"))
     stamp = checked_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
@@ -306,7 +332,9 @@ def build_body(report, *, pr_locks=None, checked_at=None):
             lines.append(
                 f"- Warning: ancestry mismatch (`git merge-base` is `{sanitize_sha(source.get('merge_base'))}`)"
             )
-        if not source.get("last_merged_is_ancestor", True):
+        if source.get("app_ahead_of_candidate"):
+            lines.append("- Note: recorded baseline is ahead of the candidate ref")
+        elif not source.get("last_merged_is_ancestor", True):
             lines.append("- Warning: recorded baseline is not an ancestor of the candidate ref")
         single_parent = source.get("single_parent_upstream_trailers") or []
         if single_parent:
@@ -321,9 +349,11 @@ def build_body(report, *, pr_locks=None, checked_at=None):
             lines.append(f"- Newer release branches: {safe_branches}")
         if "branch_head" in source:
             bh = source["branch_head"]
+            waiting_label = _safe_count_label(bh.get("waiting"))
+            ahead_label = _safe_count_label(bh.get("ahead_of_tag"))
             lines.append(
                 f"- Default branch head: `{sanitize_ref(bh.get('ref'))}` `{sanitize_sha(bh.get('commit'))}` "
-                f"({_safe_int(bh.get('waiting'))} waiting, {_safe_int(bh.get('ahead_of_tag'))} ahead of tag)"
+                f"({waiting_label} waiting, {ahead_label} ahead of tag)"
             )
         fc = source.get("forecast")
         if isinstance(fc, dict):
@@ -497,6 +527,9 @@ def sync_issue(
         return {"action": "created", "url": url, "locked": locked, "state": new_state}
 
     previous_state = parse_recorded_state(existing.get("body"))
+    if report is not None:
+        new_state = compute_actionable_state(report, previous_state=previous_state)
+        body = _replace_state_marker(body, new_state)
     comment = _build_change_comment(report or {}, previous_state, new_state) if report is not None else None
 
     if normalize_for_diff(existing.get("body")) == normalize_for_diff(body):
@@ -632,6 +665,10 @@ def main(argv=None):
         if args.dry_run:
             print()
             print(body, end="")
+        errored = sum(1 for source in report.get("sources", []) if "error" in source)
+        if errored:
+            print(f"upstream issue sync: warning: {errored} source(s) errored", file=sys.stderr)
+            return 1
     except (status.validator.RegistryError, status.StatusError, OSError, ValueError, json.JSONDecodeError) as error:
         print(f"upstream issue sync: {error}", file=sys.stderr)
         return 2

@@ -51,12 +51,15 @@ CONFLICTS = {
     (3,): "added by upstream",
 }
 AGENT_FILE_PATTERNS = (
-    re.compile(r"(?:^|/)(?:AGENTS|CLAUDE)\.md$", re.IGNORECASE),
-    re.compile(r"(?:^|/)\.claude/", re.IGNORECASE),
+    re.compile(r"(?:^|/)(?:AGENTS|CLAUDE|GEMINI)\.md$", re.IGNORECASE),
+    re.compile(r"(?:^|/)\.(?:claude|agents|codex|cursor)/", re.IGNORECASE),
     re.compile(r"(?:^|/)\.mcp\.json$", re.IGNORECASE),
+    re.compile(r"^\.github/copilot-instructions\.md$", re.IGNORECASE),
+    re.compile(r"^\.github/instructions/", re.IGNORECASE),
     re.compile(r"^\.github/workflows/"),
     re.compile(r"^(?:install\.sh|setup\.sh|Makefile)$"),
 )
+DOC_EXTENSIONS = (".md", ".txt", ".rst", ".adoc")
 DEPENDENCY_FILENAMES = frozenset({
     "Cargo.lock",
     "pnpm-lock.yaml",
@@ -84,15 +87,18 @@ class StatusError(Exception):
     pass
 
 
-def git(*args, cwd=None, git_dir=None, check=True, text=True):
+def git(*args, cwd=None, git_dir=None, check=True, text=True, offline=False):
     command = ["git"] + (["--git-dir", str(git_dir)] if git_dir else []) + [str(a) for a in args]
+    env = {**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}
+    if offline:
+        env["GIT_ALLOW_PROTOCOL"] = ""
     result = subprocess.run(
         command,
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=text,
-        env={**os.environ, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"},
+        env=env,
     )
     if check and result.returncode:
         stderr = result.stderr.strip() if text else result.stderr.decode("utf-8", "replace").strip()
@@ -258,12 +264,30 @@ def cache_repository(cache, source_id, app):
     return directory
 
 
-def fetch_ref(directory, url, ref, base, forecast, ref_dest="refs/status/candidate"):
-    if base and git("cat-file", "-e", f"{base}^{{commit}}", git_dir=directory, check=False).returncode == 0:
-        git("update-ref", "refs/status/base", base, git_dir=directory)
-    git("config", "remote.upstream.url", url, git_dir=directory)
+def fetch_ref(directory, url, ref, base, forecast, ref_dest="refs/status/candidate", expected_commit=None):
+    if base and git("cat-file", "-e", f"{base}^{{commit}}", git_dir=directory, check=False, offline=True).returncode == 0:
+        git("update-ref", "refs/status/base", base, git_dir=directory, offline=True)
+    git("config", "remote.upstream.url", url, git_dir=directory, offline=True)
     args = ["fetch", "--no-tags"]
-    if not forecast:
+    if forecast:
+        prev_filter = git("config", "--get-all", "remote.upstream.partialclonefilter", git_dir=directory, check=False, offline=True)
+        prev_promisor = git("config", "--get-all", "remote.upstream.promisor", git_dir=directory, check=False, offline=True)
+        had_partial = prev_filter.returncode == 0 or prev_promisor.returncode == 0
+        if had_partial:
+            git("config", "--unset-all", "remote.upstream.partialclonefilter", git_dir=directory, check=False, offline=True)
+            git("config", "--unset-all", "remote.upstream.promisor", git_dir=directory, check=False, offline=True)
+        args.append("--no-filter")
+        needs_refetch = had_partial
+        if not needs_refetch:
+            for probe in (r for r in (ref_dest, expected_commit) if r):
+                has_commit = git("cat-file", "-e", f"{probe}^{{commit}}", git_dir=directory, check=False, offline=True).returncode == 0
+                has_tree = has_commit and git("cat-file", "-e", f"{probe}^{{tree}}", git_dir=directory, check=False, offline=True).returncode == 0
+                if has_commit and not has_tree:
+                    needs_refetch = True
+                    break
+        if needs_refetch:
+            args.append("--refetch")
+    else:
         args.append("--filter=tree:0")
     args.extend(["upstream", f"+{ref}:{ref_dest}"])
     git(*args, git_dir=directory)
@@ -272,21 +296,33 @@ def fetch_ref(directory, url, ref, base, forecast, ref_dest="refs/status/candida
 def count_waiting(cache, source_id, app, url, ref, base, app_commit, candidate, fetch, forecast=False):
     directory = cache_repository(cache, source_id, app)
     if fetch:
-        fetch_ref(directory, url, ref, base, forecast)
-    if git("cat-file", "-e", f"{candidate}^{{commit}}", git_dir=directory, check=False).returncode:
+        fetch_ref(directory, url, ref, base, forecast, expected_commit=candidate)
+    if git("cat-file", "-e", f"{candidate}^{{commit}}", git_dir=directory, check=False, offline=True).returncode:
         raise StatusError(f"commits for {ref} are not in {directory}; run without --no-fetch")
-    count = int(git("rev-list", "--count", candidate, f"^{app_commit}", git_dir=directory).stdout)
-    log = git("log", "--format=%cs", candidate, f"^{app_commit}", git_dir=directory).stdout.split()
-    descends = git("merge-base", "--is-ancestor", base, candidate, git_dir=directory, check=False).returncode == 0
-    mb_res = git("merge-base", app_commit, candidate, git_dir=directory, check=False)
-    merge_base = mb_res.stdout.strip() if mb_res.returncode == 0 and mb_res.stdout.strip() else None
+    count = int(git("rev-list", "--count", candidate, f"^{app_commit}", git_dir=directory, offline=True).stdout)
+    log = git("log", "--format=%cs", candidate, f"^{app_commit}", git_dir=directory, offline=True).stdout.split()
+    descends = git("merge-base", "--is-ancestor", base, candidate, git_dir=directory, check=False, offline=True).returncode == 0
+    candidate_in_base = (
+        count == 0
+        and not descends
+        and git("merge-base", "--is-ancestor", candidate, base, git_dir=directory, check=False, offline=True).returncode == 0
+    )
+    mb_res = git("merge-base", "--all", app_commit, candidate, git_dir=directory, check=False, offline=True)
+    merge_bases = [line.strip() for line in mb_res.stdout.splitlines() if line.strip()] if mb_res.returncode == 0 else []
+    if base and base in merge_bases:
+        merge_base = base
+    elif merge_bases:
+        merge_base = merge_bases[0]
+    else:
+        merge_base = None
     return {
         "waiting": count,
         "oldest_date": log[-1] if log else None,
         "newest_date": log[0] if log else None,
         "last_merged_is_ancestor": descends,
+        "app_ahead_of_candidate": candidate_in_base,
         "merge_base": merge_base,
-        "ancestry_mismatch": bool(merge_base and merge_base != base),
+        "ancestry_mismatch": bool(count > 0 and merge_base and merge_base != base),
         "_cache_dir": directory,
     }
 
@@ -296,7 +332,7 @@ def _load_removals_from_commit(directory, app_commit, manifests):
     removed = set()
     loaded = []
     for manifest in manifests or ():
-        shown = git("show", f"{app_commit}:{manifest}", git_dir=directory, check=False)
+        shown = git("show", f"{app_commit}:{manifest}", git_dir=directory, check=False, offline=True)
         if shown.returncode != 0:
             continue
         try:
@@ -326,7 +362,7 @@ def _parse_diff_raw(directory, merge_base, candidate):
     """Return changed, added/modified/renamed-to, strictly added/renamed-to, and submodule paths."""
     if not merge_base:
         return [], [], [], set()
-    res = git("diff", "--raw", "-z", "--find-renames", merge_base, candidate, git_dir=directory, check=False, text=False)
+    res = git("diff", "--raw", "-z", "--find-renames", merge_base, candidate, git_dir=directory, check=False, text=False, offline=True)
     if res.returncode != 0:
         return [], [], [], set()
     tokens = res.stdout.split(b"\0")
@@ -371,7 +407,7 @@ def _parse_diff_raw(directory, merge_base, candidate):
 
 
 def _tree_paths(directory, tree_oid):
-    res = git("ls-tree", "-r", "--name-only", "-z", tree_oid, git_dir=directory, check=False, text=False)
+    res = git("ls-tree", "-r", "--name-only", "-z", tree_oid, git_dir=directory, check=False, text=False, offline=True)
     if res.returncode != 0:
         return set()
     return {os.fsdecode(item) for item in res.stdout.split(b"\0") if item}
@@ -435,16 +471,15 @@ def _classify_risky_changes(changed_paths, submodule_paths):
 
 
 def _is_doc_file(path):
-    posix = PurePosixPath(path)
-    name = posix.name
-    lower_name = name.lower()
-    if lower_name in ("agents.md", "claude.md"):
+    if any(pattern.search(path) for pattern in AGENT_FILE_PATTERNS):
         return False
+    posix = PurePosixPath(path)
+    lower_name = posix.name.lower()
     if lower_name.startswith("readme"):
         return True
     if lower_name.endswith(".md"):
         return True
-    if path.startswith("docs/"):
+    if path.startswith("docs/") and lower_name.endswith(DOC_EXTENSIONS):
         return True
     return False
 
@@ -458,7 +493,7 @@ def run_forecast(directory, app_commit, candidate, merge_base, source):
     agent_files = _classify_agent_files(added_or_modified)
     risky_changes = _classify_risky_changes(changed_files, submodule_files)
 
-    mt = git("merge-tree", "--write-tree", "-z", app_commit, candidate, git_dir=directory, check=False, text=False)
+    mt = git("merge-tree", "--write-tree", "-z", app_commit, candidate, git_dir=directory, check=False, text=False, offline=True)
     if mt.returncode not in (0, 1):
         stderr = mt.stderr.decode("utf-8", "replace").strip()
         return {
@@ -572,7 +607,7 @@ def _select_candidate(source, merged, url, context):
     raise StatusError("no release tags (v<number>) found upstream")
 
 
-def _check_track_branch(source, directory, url, app_commit, candidate_commit, fetch):
+def _check_track_branch(source, directory, url, app_commit, candidate_commit, fetch, forecast=False):
     track_branch = source.get("track_branch")
     if not track_branch or source["discovery_ref"] == f"refs/heads/{track_branch}":
         return None
@@ -582,12 +617,12 @@ def _check_track_branch(source, directory, url, app_commit, candidate_commit, fe
         return None
     tip = heads[branch_ref]
     if fetch:
-        fetch_ref(directory, url, branch_ref, None, forecast=False, ref_dest="refs/status/track-branch")
-    if git("cat-file", "-e", f"{tip}^{{commit}}", git_dir=directory, check=False).returncode != 0:
+        fetch_ref(directory, url, branch_ref, None, forecast=forecast, ref_dest="refs/status/track-branch", expected_commit=tip)
+    if git("cat-file", "-e", f"{tip}^{{commit}}", git_dir=directory, check=False, offline=True).returncode != 0:
         return {"ref": branch_ref, "commit": tip, "waiting": None, "ahead_of_tag": None}
-    waiting = int(git("rev-list", "--count", tip, f"^{app_commit}", git_dir=directory).stdout)
-    ahead_of_tag = int(git("rev-list", "--count", tip, f"^{candidate_commit}", git_dir=directory).stdout)
-    log = git("log", "--format=%cs", tip, f"^{app_commit}", git_dir=directory).stdout.split()
+    waiting = int(git("rev-list", "--count", tip, f"^{app_commit}", git_dir=directory, offline=True).stdout)
+    ahead_of_tag = int(git("rev-list", "--count", tip, f"^{candidate_commit}", git_dir=directory, offline=True).stdout)
+    log = git("log", "--format=%cs", tip, f"^{app_commit}", git_dir=directory, offline=True).stdout.split()
     return {
         "ref": branch_ref,
         "commit": tip,
@@ -599,6 +634,8 @@ def _check_track_branch(source, directory, url, app_commit, candidate_commit, fe
 
 
 def _check_blocked_by_signal(molly_result, molly_cache_dir, signal_result):
+    if molly_result.get("waiting", 0) == 0:
+        return False, None
     if not signal_result or "error" in signal_result:
         return False, None
     signal_merged = signal_result.get("last_merged") or {}
@@ -609,7 +646,7 @@ def _check_blocked_by_signal(molly_result, molly_cache_dir, signal_result):
 
     molly_ver = version(molly_branch_name, MOLLY_RELEASE)
     # Also inspect canonicalVersionName inside Molly's app/build.gradle.kts if available.
-    gradle_show = git("show", f"{molly_commit}:app/build.gradle.kts", git_dir=molly_cache_dir, check=False)
+    gradle_show = git("show", f"{molly_commit}:app/build.gradle.kts", git_dir=molly_cache_dir, check=False, offline=True)
     gradle_ver = version(gradle_show.stdout, CANONICAL_VERSION) if gradle_show.returncode == 0 else None
     effective_molly_ver = gradle_ver or molly_ver
 
@@ -631,8 +668,8 @@ def _check_blocked_by_signal(molly_result, molly_cache_dir, signal_result):
 
     if signal_result.get("waiting", 0) > 0 and signal_candidate.get("commit"):
         sig_cand = signal_candidate["commit"]
-        if git("cat-file", "-e", f"{sig_cand}^{{commit}}", git_dir=molly_cache_dir, check=False).returncode == 0:
-            if git("merge-base", "--is-ancestor", sig_cand, molly_commit, git_dir=molly_cache_dir, check=False).returncode == 0:
+        if git("cat-file", "-e", f"{sig_cand}^{{commit}}", git_dir=molly_cache_dir, check=False, offline=True).returncode == 0:
+            if git("merge-base", "--is-ancestor", sig_cand, molly_commit, git_dir=molly_cache_dir, check=False, offline=True).returncode == 0:
                 return True, {
                     "reason": "molly_contains_unmerged_signal_candidate",
                     "signal_candidate_commit": sig_cand,
@@ -715,7 +752,9 @@ def merge_source(source, app_ctx, context, prior_sources):
         result["merge_parent_in_upstream"] = None
 
     if source.get("track_branch") and not context["urls"].get("skip_track_branch"):
-        branch_head = _check_track_branch(source, directory, url, app_ctx["commit"], commit, context["fetch"])
+        branch_head = _check_track_branch(
+            source, directory, url, app_ctx["commit"], commit, context["fetch"], forecast=context["forecast"]
+        )
         if branch_head is not None:
             result["branch_head"] = branch_head
 
@@ -919,7 +958,9 @@ def render(report):
                     "  newer Molly release branch: "
                     + (", ".join(newer) + " (choose explicitly, see --molly-branch)" if newer else "none")
                 )
-            if not source["last_merged_is_ancestor"]:
+            if source.get("app_ahead_of_candidate"):
+                lines.append("  note: app baseline is ahead of the candidate ref")
+            elif not source["last_merged_is_ancestor"]:
                 lines.append(
                     "  warning: the last merged commit is not in the candidate's history "
                     "(the upstream ref was rewritten); inspect before merging"
