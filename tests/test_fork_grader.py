@@ -1266,6 +1266,333 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
             problems = verify_vendored.verify(cfg_path)
             self.assertTrue(any("invalid sha256" in p for p in problems))
 
+    def test_owned_runtime_paths_includes_fork_owned_prefixes_and_excludes_non_runtime(self):
+        cfg_text = (
+            SINGLE_CONFIG_TEMPLATE.format(
+                fork_bases=f'"{self.upstream_base}"',
+                pins_block=_make_pins_block("signal", [("v8.39.0", self.upstream_base)]),
+            )
+            .replace(
+                'source_suffixes = [".ts", ".js", ".css"]',
+                'source_suffixes = [".ts", ".tsx", ".js", ".kt", ".java", ".rs"]',
+            )
+            .replace(
+                'fork_owned_prefixes = ["tooling/", "docs/", ".github/"]',
+                'fork_owned_prefixes = ["tooling/", "docs/", ".github/", "collieglot/", "speechdog/", "colliesocket/"]',
+            )
+            .replace(
+                'runtime_suffixes = [".ts", ".js", ".json"]',
+                'runtime_suffixes = [".ts", ".tsx", ".js", ".kt", ".java", ".rs", ".xml", ".json"]',
+            )
+            .replace(
+                'generated_path_regex = "^(?:.+/)?pnpm-lock\\\\.yaml$"',
+                'generated_path_regex = "^(?:.+/)?(?:pnpm-lock\\\\.yaml|.*/generated/.*)$"',
+            )
+            .replace(
+                'localization_regex = "^_locales/[^/]+/messages\\\\.json$"',
+                'localization_regex = "(?:^_locales/[^/]+/messages\\\\.json$|/res/values[^/]*/strings\\\\.xml$)"',
+            )
+        )
+        cfg_path = _write_config(self.root, cfg_text)
+        cfg = fg_config.load_config(cfg_path)
+
+        self.git("checkout", "-b", "pr/fork-owned-runtime", self.fork_base)
+        # Runtime files inside fork_owned_prefixes -> MUST be included.
+        self.write(
+            "collieglot/src/main/kotlin/TranslateBridge.kt",
+            "package im.collie.glot\n"
+            "import org.thoughtcrime.securesms.util.TextSecurePreferences\n"
+            "class TranslateBridge\n",
+        )
+        self.write(
+            "colliesocket/src/client.rs",
+            "pub fn ping() -> u32 { 1 }\n",
+        )
+        # Non-runtime / excluded / generated files -> MUST be excluded from owned_runtime.
+        self.write("tooling/ci/helper.ts", "export const tool = 1;\n")
+        self.write("docs/design.md", "# doc\n")
+        self.write("collieglot/src/main/README.md", "# module readme\n")
+        self.write("collieglot/src/main/TranslateBridge.test.ts", "export const t = 1;\n")
+        self.write("collieglot/src/main/res/values/strings.xml", "<resources/>\n")
+        self.write(
+            "collieglot/src/main/generated/GeneratedBridge.kt",
+            "package im.collie.glot\nimport dev.notune.transcribe.api.*\nclass GeneratedBridge\n",
+        )
+        self.write("_locales/en/messages.json", '{"k": {"message": "v"}}\n')
+        head = self.commit("add fork-owned runtime and non-runtime files")
+
+        report = grade.analyze(fp, self.fork_base, head, config=cfg)
+        self.assertEqual(report["generated"], 1)
+        self.assertEqual(report["owned_runtime"], 2)
+        self.assertEqual(report["owned_coupling"]["owned_files"], 2)
+        self.assertEqual(
+            report["owned_coupling"]["upstream_modules"],
+            ["app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java"],
+        )
+        self.assertEqual(report["grade"], "A+")
+
+    def test_dossiers_cleans_prefixed_stale_files_without_touching_unrelated_domains(self):
+        dossier_dir = self.root / "stale-dossiers"
+        dossier_dir.mkdir()
+        stale_targets = [
+            "d1.md",
+            "d1.json",
+            "d1-files-001.json",
+            "d1-2.md",
+            "d1-001.diff",
+            "d1-signal-abcdef1234-001.diff",
+        ]
+        unrelated_keep = [
+            "d10.md",
+            "d10-files-001.json",
+            "d2-files-001.json",
+            "d1_notes.md",
+            "d1.txt",
+            "custom-notes.md",
+        ]
+        for name in stale_targets + unrelated_keep:
+            (dossier_dir / name).write_text("stale\n", encoding="utf-8")
+
+        fp.dossiers(self.fork_base, dossier_dir, config=self.cfg)
+
+        # Regenerated current files for d1 exist, while stale suffixed/old files are gone.
+        self.assertTrue((dossier_dir / "d1.md").is_file())
+        self.assertNotEqual((dossier_dir / "d1.md").read_text(encoding="utf-8"), "stale\n")
+        for gone in ("d1.json", "d1-files-001.json", "d1-2.md", "d1-001.diff", "d1-signal-abcdef1234-001.diff"):
+            self.assertFalse((dossier_dir / gone).exists(), msg=f"{gone} should have been cleaned")
+        for kept in unrelated_keep:
+            self.assertTrue((dossier_dir / kept).is_file(), msg=f"{kept} should not have been deleted")
+            self.assertEqual((dossier_dir / kept).read_text(encoding="utf-8"), "stale\n")
+
+    def test_live_replay_preserves_and_renders_unknown_paths(self):
+        # Create a real inherited modify/delete conflict: upstream deletes a file that fork modifies.
+        self.git("checkout", "-b", "moddel-base", self.upstream_base)
+        self.write("ts/mod_del.ts", "export const v = 1;\n")
+        base_with_file = self.commit("upstream base with mod_del.ts", date="2026-12-01T12:00:00+00:00")
+
+        self.git("checkout", "-b", "moddel-fork", base_with_file)
+        self.write("ts/mod_del.ts", "export const v = 2;\n")
+        fork_origin = self.commit("fork edits mod_del.ts", date="2026-12-02T12:00:00+00:00")
+
+        self.git("checkout", "-b", "moddel-waiting", base_with_file)
+        (self.repo / "ts/mod_del.ts").unlink()
+        self.write("ts/shared/util.ts", "export function helper() { return 42; }\nexport const line2 = 2;\n")
+        waiting_del = self.commit("upstream deletes mod_del.ts and edits util.ts", date="2026-12-10T12:00:00+00:00")
+
+        cfg_text = (
+            SINGLE_CONFIG_TEMPLATE.format(
+                fork_bases=f'"{base_with_file}"',
+                pins_block=_make_pins_block("signal", [("v8.39.0", base_with_file)]),
+            )
+            .replace(
+                'source_suffixes = [".ts", ".js", ".css"]',
+                'source_suffixes = [".ts", ".tsx", ".js"]',
+            )
+        )
+        cfg = fg_config.load_config(_write_config(self.root, cfg_text))
+        waiting = {"signal": ("v8.40.0", waiting_del)}
+
+        # Case 1: PR modifies the inherited modify/delete file (0 added paths, 0 added lines, 1 unknown path).
+        self.git("checkout", "-b", "pr/moddel-only", fork_origin)
+        self.write("ts/mod_del.ts", "export const v = 3;\nexport const extra = 4;\n")
+        head_moddel = self.commit("further edit mod_del.ts")
+
+        rep = grade.analyze(fp, fork_origin, head_moddel, config=cfg, waiting_upstreams=waiting)
+        live = rep["live_replay"]["signal"]
+        self.assertEqual(live["status"], "ok")
+        self.assertEqual(live["added_conflict_paths"], [])
+        self.assertEqual(live["added_conflict_lines"], 0)
+        self.assertEqual(live["unknown_paths"], ["ts/mod_del.ts"])
+
+        rendered = "\n".join(grade.render(rep, fp.inline_code, config=cfg))
+        self.assertNotIn("0 added conflicts measured", rendered)
+        self.assertIn(
+            "- Waiting Signal Desktop v8.40.0: 1 conflict could not be measured (`ts/mod_del.ts`).",
+            rendered,
+        )
+
+        # Case 2: PR also adds a new conflicting file -> both added path and unknown count are rendered.
+        self.write("ts/shared/util.ts", "export function helper() { return 999; }\nexport const line2 = 2;\n")
+        head_both = self.commit("also conflict on shared/util.ts")
+        rep_both = grade.analyze(fp, fork_origin, head_both, config=cfg, waiting_upstreams=waiting)
+        live_both = rep_both["live_replay"]["signal"]
+        self.assertEqual(live_both["added_conflict_paths"], ["ts/shared/util.ts"])
+        self.assertEqual(live_both["unknown_paths"], ["ts/mod_del.ts"])
+        rendered_both = "\n".join(grade.render(rep_both, fp.inline_code, config=cfg))
+        self.assertIn(
+            "- Waiting Signal Desktop v8.40.0: this PR adds 1 conflicting file (`ts/shared/util.ts`); "
+            "1 conflict could not be measured.",
+            rendered_both,
+        )
+
+        # Case 2b: PR resolves the inherited modify/delete conflict by deleting the file ->
+        # removed_path must NOT appear in unknown_paths and renders "0 added conflicts measured".
+        self.git("checkout", "-b", "pr/moddel-resolved", fork_origin)
+        (self.repo / "ts/mod_del.ts").unlink()
+        head_resolved = self.commit("remove mod_del.ts to resolve inherited conflict")
+        rep_resolved = grade.analyze(fp, fork_origin, head_resolved, config=cfg, waiting_upstreams=waiting)
+        live_resolved = rep_resolved["live_replay"]["signal"]
+        self.assertEqual(live_resolved["status"], "ok")
+        self.assertEqual(live_resolved["base_conflict_count"], 1)
+        self.assertEqual(live_resolved["head_conflict_count"], 0)
+        self.assertEqual(live_resolved["added_conflict_paths"], [])
+        self.assertEqual(live_resolved["added_conflict_lines"], 0)
+        self.assertEqual(live_resolved["unknown_paths"], [])
+        rendered_resolved = "\n".join(grade.render(rep_resolved, fp.inline_code, config=cfg))
+        self.assertIn("- Waiting Signal Desktop v8.40.0: 0 added conflicts measured.", rendered_resolved)
+        self.assertNotIn("could not be measured", rendered_resolved)
+
+        # Case 3: Pluralization for multiple unknown conflicts and added-lines + unknown combination.
+        rendered_plural = "\n".join(grade.live_replay_lines({
+            "lineage_names": {"signal": "Signal Desktop"},
+            "live_replay": {
+                "signal": {
+                    "ref": "v8.40.0",
+                    "commit": waiting_del,
+                    "added_conflict_paths": [],
+                    "added_conflict_lines": 0,
+                    "unknown_paths": ["ts/a.bin", "ts/b.bin"],
+                    "status": "ok",
+                }
+            },
+        }, fp.inline_code, config=cfg))
+        self.assertIn(
+            "- Waiting Signal Desktop v8.40.0: 2 conflicts could not be measured (`ts/a.bin`, `ts/b.bin`).",
+            rendered_plural,
+        )
+        rendered_lines_unknown = "\n".join(grade.live_replay_lines({
+            "lineage_names": {"signal": "Signal Desktop"},
+            "live_replay": {
+                "signal": {
+                    "ref": "v8.40.0",
+                    "commit": waiting_del,
+                    "added_conflict_paths": [],
+                    "added_conflict_lines": 5,
+                    "unknown_paths": ["ts/a.bin"],
+                    "status": "ok",
+                }
+            },
+        }, fp.inline_code, config=cfg))
+        self.assertIn(
+            "- Waiting Signal Desktop v8.40.0: this PR adds 5 conflict lines in already-conflicting file(s); "
+            "1 conflict could not be measured.",
+            rendered_lines_unknown,
+        )
+
+    def test_untrailered_upstream_merge_warning_and_no_false_positives(self):
+        # 1. Start from a recorded trailered upstream merge M1 (upstream U1 = self.upstream_base).
+        self.git("checkout", "--orphan", "mt-main")
+        self.git("rm", "-rf", ".")
+        self.write("README.md", "fork root\n")
+        self.commit("fork root", date="2026-12-01T00:00:00+00:00")
+        self.git(
+            "merge", "--allow-unrelated-histories", "--no-ff", self.upstream_base,
+            "-m", "Merge Signal v8.39.0\n\nUpstream: signalapp/Signal-Desktop v8.39.0\n",
+        )
+        m1 = self.git("rev-parse", "HEAD")
+
+        # 2. Normal 2-parent feature PR merge descending from M1 -> must NOT warn.
+        self.git("checkout", "-b", "feat/normal-pr", m1)
+        self.write("ts/unrelated.ts", "export const u = 10;\n")
+        self.commit("feature work", date="2026-12-03T10:00:00+00:00")
+        self.git("checkout", "mt-main")
+        self.git("merge", "--no-ff", "feat/normal-pr", "-m", "Merge pull request #10 from fork/normal-pr")
+        after_normal_pr = self.git("rev-parse", "HEAD")
+
+        self.assertEqual(fp.untrailered_upstream_merges(after_normal_pr, config=self.cfg), [])
+        rep_clean = grade.analyze(fp, m1, after_normal_pr, config=self.cfg)
+        self.assertNotIn("untrailered_upstream_merges", rep_clean)
+        self.assertFalse(any("untrailered" in note for note in rep_clean["confidence_notes"]))
+
+        # 3. Untrailered 2-parent upstream merge (wrapped in a GitHub PR merge, just like Collie-Desktop a9b77531c).
+        self.git("checkout", "-b", "sync/untrailered", after_normal_pr)
+        self.git(
+            "merge", "--no-ff", "-X", "ours", self.waiting_sha,
+            "-m", "Sync Signal Desktop v8.40.0\n\nForgot the trailer.\n",
+        )
+        untrailered_sha = self.git("rev-parse", "HEAD")
+        self.git("checkout", "mt-main")
+        self.git("merge", "--no-ff", "sync/untrailered", "-m", "Merge pull request #11 from fork/sync-untrailered")
+        main_with_untrailered = self.git("rev-parse", "HEAD")
+
+        # Subsequent normal PR after the untrailered merge.
+        self.git("checkout", "-b", "feat/after-untrailered", main_with_untrailered)
+        self.write("ts/unrelated.ts", "export const u = 11;\n")
+        pr_head = self.commit("normal PR after untrailered merge", date="2026-12-11T10:00:00+00:00")
+
+        # Detected both directly on the untrailered commit and after PR-merge wrapping.
+        for target_ref in (untrailered_sha, main_with_untrailered, pr_head):
+            flagged = fp.untrailered_upstream_merges(target_ref, config=self.cfg)
+            self.assertEqual([item["commit"] for item in flagged], [untrailered_sha])
+            self.assertEqual(flagged[0]["kind"], "signal")
+            self.assertEqual(flagged[0]["after_merge"], m1)
+
+        # Surfaces in rebase_grade confidence_notes and JSON.
+        rep_warn = grade.analyze(fp, main_with_untrailered, pr_head, config=self.cfg)
+        self.assertEqual(rep_warn["confidence"], "low")
+        self.assertTrue(
+            any(untrailered_sha[:12] in note and "untrailered" in note for note in rep_warn["confidence_notes"]),
+            rep_warn["confidence_notes"],
+        )
+        self.assertEqual(
+            [item["commit"] for item in rep_warn["untrailered_upstream_merges"]],
+            [untrailered_sha],
+        )
+        rendered_grade = "\n".join(grade.render(rep_warn, fp.inline_code, config=self.cfg))
+        self.assertIn(f"merge {untrailered_sha[:12]} looks like an untrailered Signal Desktop upstream merge", rendered_grade)
+
+        # Surfaces in fork_footprint entanglement JSON/markdown and pr_markdown advisory output.
+        ent = fp.entanglement(main_with_untrailered, pr_head, history_ref=main_with_untrailered, config=self.cfg)
+        self.assertEqual([item["commit"] for item in ent["untrailered_upstream_merges"]], [untrailered_sha])
+        ent_md = fp.markdown(ent)
+        self.assertIn("Untrailered upstream merges (warning)", ent_md)
+        self.assertIn(untrailered_sha[:12], ent_md)
+        pr_md = fp.pr_markdown(ent, config=self.cfg)
+        self.assertIn("Two-parent merges missing an upstream trailer", pr_md)
+        self.assertIn(untrailered_sha[:12], pr_md)
+
+        # 4. A subsequent properly trailered upstream merge clears the warning.
+        self.git("checkout", "-b", "upstream-v41", self.waiting_sha)
+        self.write("ts/shared/util.ts", "export function helper() { return 43; }\nexport const line2 = 2;\n")
+        u_next = self.commit("upstream v8.41.0", date="2026-12-12T10:00:00+00:00")
+
+        self.git("checkout", "mt-main")
+        self.git(
+            "merge", "--no-ff", "-X", "ours", u_next,
+            "-m", "Merge Signal Desktop v8.41.0\n\nSignal-Upstream: v8.41.0\n",
+        )
+        main_with_trailered = self.git("rev-parse", "HEAD")
+        self.assertEqual(fp.untrailered_upstream_merges(main_with_trailered, config=self.cfg), [])
+
+        self.git("checkout", "-b", "feat/after-trailered", main_with_trailered)
+        self.write("ts/unrelated.ts", "export const u = 12;\n")
+        clean_head = self.commit("normal PR after trailered merge", date="2026-12-13T10:00:00+00:00")
+        rep_cleared = grade.analyze(fp, main_with_trailered, clean_head, config=self.cfg)
+        self.assertNotIn("untrailered_upstream_merges", rep_cleared)
+        self.assertFalse(any("untrailered" in note for note in rep_cleared["confidence_notes"]))
+
+        # 5. Multi-lineage markdown formatting and 5-entry cap on confidence_notes.
+        multi_md = fp.markdown({
+            **ent,
+            "untrailered_upstream_merges": [{
+                "commit": untrailered_sha,
+                "after_merge": m1,
+                "kind": "signal",
+                "lineages": ["signal", "molly"],
+            }],
+        })
+        self.assertIn("lineage `signal/molly`", multi_md)
+
+        many_untrailered = [
+            {"commit": f"{i:040x}", "after_merge": m1, "kind": "signal", "lineages": ["signal"]}
+            for i in range(1, 8)
+        ]
+        with patch.object(fp, "untrailered_upstream_merges", return_value=many_untrailered):
+            rep_capped = grade.analyze(fp, main_with_trailered, clean_head, config=self.cfg)
+        untrailered_notes = [n for n in rep_capped["confidence_notes"] if "untrailered" in n]
+        self.assertEqual(len(untrailered_notes), 6)
+        self.assertIn("and 2 more untrailered upstream merges", untrailered_notes[-1])
+
 
 if __name__ == "__main__":
     unittest.main()
