@@ -44,6 +44,7 @@ MERGE_OPTIONAL_FIELDS = {
     "removals_manifests",
     "depends_after",
     "merge_command",
+    "prereleases",
     "trailers",
     "require_layer_upgrade",
 }
@@ -253,6 +254,9 @@ def validate_merge_metadata(source, label):
     if "require_layer_upgrade" in source:
         require(type(source["require_layer_upgrade"]) is bool,
                 label + " require_layer_upgrade must be a boolean")
+    if "prereleases" in source:
+        require(type(source["prereleases"]) is bool,
+                label + " prereleases must be a boolean")
 
 
 def validate_route(source, label, root):

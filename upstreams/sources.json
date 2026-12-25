@@ -94,6 +94,7 @@
       "app_repo": "0cwa/Collie-Desktop",
       "default_branch": "main",
       "track_branch": "main",
+      "prereleases": true,
       "trailers": [
         "Signal-Upstream",
         "Upstream"
