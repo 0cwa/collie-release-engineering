@@ -142,10 +142,20 @@ workflows can supply comma-separated entries via `FORK_GRADER_WAITING_UPSTREAM`
 (also read by `fork_footprint.py validate-run`). Missing commits or commits
 already reachable from the merge base fall back silently to `shadow-v1` alone.
 Errors during `git merge-tree --write-tree` degrade to `"status": "unavailable"`
-in the JSON report's `"live_replay"` object.
+in the JSON report's `"live_replay"` object. Unmeasurable conflicts (such as
+inherited modify/delete or binary conflicts) are recorded in `"unknown_paths"`
+and reported explicitly instead of `"0 added conflicts measured"`.
 
 For PRs that add or modify fork-owned runtime files (`.kt`, `.java`, `.kts`,
-`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.rs`), the grader
-also records an ungraded `"owned_coupling"` summary (`owned_files`,
+`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.rs`)—including
+runtime files under `fork_owned_prefixes`, while excluding
+`runtime_exclude_prefixes`, generated files, tests, and localization files—the
+grader also records an ungraded `"owned_coupling"` summary (`owned_files`,
 `upstream_modules`, `changed_in_waiting`) using static stdlib regexes against
 the upstream baseline trees. It never alters the `shadow-v1` grade.
+
+Two-parent merges after a lineage's latest recorded upstream merge whose second
+parent advances that upstream lineage without descending from the last recorded
+fork merge—and that lack a configured upstream trailer—are flagged in
+`rebase_grade.py`'s `confidence_notes` / `"untrailered_upstream_merges"` and in
+`fork_footprint.py` entanglement and PR reports so stale baselines are visible.
