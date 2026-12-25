@@ -18,6 +18,15 @@ from typing import Any
 
 
 CONFIG_ENV = "FORK_GRADER_CONFIG"
+CANONICAL_VENDORED_FILES = frozenset({
+    "fork_grader_config.py",
+    "check_upstream_hotspots.py",
+    "rebase_baselines.py",
+    "fork_footprint.py",
+    "rebase_grade.py",
+    "backtest_rebase_grade.py",
+    "verify_vendored.py",
+})
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().with_name("fork_grader.toml")
 HEX_OID_RE = re.compile(r"^[0-9a-f]{40,64}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -332,11 +341,21 @@ def _parse_vendor(raw: Any) -> VendorConfig | None:
         raise ConfigError("vendor.files must be a table mapping filenames to SHA-256 hex digests")
     files: dict[str, str] = {}
     for name, digest in raw_files.items():
-        if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in (".", ".."):
+        if (
+            not isinstance(name, str)
+            or not name
+            or "/" in name
+            or "\\" in name
+            or name in (".", "..")
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)
+        ):
             raise ConfigError(f"vendor.files key {name!r} must be a plain filename")
         if not isinstance(digest, str) or not SHA256_RE.match(digest.lower()):
             raise ConfigError(f"vendor.files.{name!r} must be a 64-char lowercase SHA-256 hex digest")
         files[name] = digest.lower()
+    missing = sorted(CANONICAL_VENDORED_FILES - set(files))
+    if missing:
+        raise ConfigError(f"vendor.files missing canonical files: {', '.join(missing)}")
     return VendorConfig(source_repo=source_repo, commit=commit, files=files)
 
 

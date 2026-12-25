@@ -664,7 +664,7 @@ def dossiers(head_ref, out, since_ref=None, max_kb=150, config=None):
             f"Current runtime files are compared with the latest {upstream_desc} tree. `upgrade-seam` includes paths identified in recorded merge conflict messages.",
             "",
         ]
-        lines += [f"- `{inline_code(row['path'])}` — {row['provenance']}" for row in entry["files"]]
+        lines += [f"- {inline_code(row['path'])} — {row['provenance']}" for row in entry["files"]]
         lines += ["", "#### Diff parts", "", *[f"- [{name}]({name})" for name in entry["diff_parts"]], ""]
         stem = key.lower()
         body = "\n".join(lines) + "\n"
@@ -1075,10 +1075,20 @@ def divergence_summary(pairs):
     )
 
 
-def target_policy_matches(base):
-    """Compare the trusted publisher with the target checker without executing target code."""
-    checker = Path(__file__).with_name("check_upstream_hotspots.py")
-    return ref_text(base, "tooling/ci/" + checker.name) == checker.read_text(encoding="utf-8")
+def target_policy_matches(base, config=None):
+    """Compare the trusted publisher with the target checker and config without executing target code."""
+    cfg = get_config(config)
+    here = Path(__file__).resolve().parent
+    files = [
+        here / "check_upstream_hotspots.py",
+        here / "fork_grader_config.py",
+    ]
+    if cfg.path.resolve() == here / "fork_grader.toml":
+        files.append(cfg.path)
+    return all(
+        path.is_file() and ref_text(base, "tooling/ci/" + path.name) == path.read_text(encoding="utf-8")
+        for path in files
+    )
 
 
 def busy_upstream_lines(base, head, edits, divergence=None, reference=(), config=None, primary_name=None):
@@ -1113,7 +1123,7 @@ def busy_upstream_lines(base, head, edits, divergence=None, reference=(), config
             if len(rows) > 1
             else "Implementation review required — 1 file over budget"
         )
-    matches = target_policy_matches(base)
+    matches = target_policy_matches(base, config=cfg)
     if not matches:
         decision = "Advisory only — target branch uses a different upstream check"
     lines = [f"## {decision}", ""]
@@ -1279,7 +1289,11 @@ def urlopen(req, timeout=20):
 def validate_workflow_run(event, meta, repository, token, config=None):
     """Resolve a workflow_run to exactly one live PR using trusted event fields."""
     cfg = get_config(config)
+    if not isinstance(event, dict) or not isinstance(meta, dict):
+        return None
     run = event.get("workflow_run", event)
+    if not isinstance(run, dict):
+        return None
     head_repo = (run.get("head_repository") or {}).get("full_name")
     head_branch, run_head = run.get("head_branch"), run.get("head_sha")
     if (
@@ -1296,7 +1310,16 @@ def validate_workflow_run(event, meta, repository, token, config=None):
     for key in ("base_sha", "head_sha", "merge_sha"):
         if not isinstance(meta.get(key), str) or not re.fullmatch(r"[0-9a-f]{40,64}", meta[key]):
             return None
-    if meta.get("run_id") != run.get("id") or meta.get("run_head_sha") != run_head or meta.get("head_sha") != run_head:
+    run_id = meta.get("run_id")
+    event_run_id = run.get("id")
+    if (
+        type(run_id) is not int
+        or run_id < 1
+        or type(event_run_id) is not int
+        or run_id != event_run_id
+        or meta.get("run_head_sha") != run_head
+        or meta.get("head_sha") != run_head
+    ):
         return None
     owner = head_repo.split("/", 1)[0]
     query = urlencode({"state": "open", "per_page": 100, "head": f"{owner}:{head_branch}"})
@@ -1319,7 +1342,14 @@ def validate_workflow_run(event, meta, repository, token, config=None):
         return None
     pr = matches[0]
     number = pr.get("number")
-    if not isinstance(number, int) or number < 1 or meta.get("pr_number") != number:
+    pr_number = meta.get("pr_number")
+    if (
+        type(number) is not int
+        or number < 1
+        or type(pr_number) is not int
+        or pr_number < 1
+        or pr_number != number
+    ):
         return None
     if pr.get("base", {}).get("sha") != meta["base_sha"]:
         return None
@@ -1343,7 +1373,8 @@ def validate_workflow_run(event, meta, repository, token, config=None):
     with urlopen(Request(pr_url, headers=headers), timeout=20) as response:
         live_pr = json.load(response)
     if (
-        live_pr.get("number") != number
+        live_pr.get("state") != "open"
+        or live_pr.get("number") != number
         or (live_pr.get("head", {}).get("repo") or {}).get("full_name") != head_repo
         or (live_pr.get("base", {}).get("repo") or {}).get("full_name") != repository
         or live_pr.get("base", {}).get("sha") != meta["base_sha"]
@@ -1415,9 +1446,9 @@ def sticky_comment(body, expected_base, expected_head, config=None):
     existing = next(
         (
             c for c in comments
-            if cfg.comment_marker in c.get("body", "")
-            and c.get("user", {}).get("type") == "Bot"
-            and c.get("user", {}).get("login") == "github-actions[bot]"
+            if cfg.comment_marker in (c.get("body") or "")
+            and (c.get("user") or {}).get("type") == "Bot"
+            and (c.get("user") or {}).get("login") == "github-actions[bot]"
         ),
         None,
     )
@@ -1463,7 +1494,7 @@ def post_report(repository, number, base, head, report_b64, config=None):
         report = raw.decode("utf-8")
     except (ValueError, UnicodeDecodeError) as exc:
         raise ValueError("report is not valid base64-encoded UTF-8") from exc
-    if len(raw) > MAX_COMMENT_BYTES or not report.startswith(cfg.comment_marker):
+    if len(raw) > MAX_COMMENT_BYTES or not report.startswith(f"{cfg.comment_marker}\n"):
         raise ValueError("report is oversized or missing its marker")
     if f"Base: `{base}`" not in report or f"Head: `{head}`" not in report:
         raise ValueError("report base or head SHA does not match the validated pull request")
@@ -1523,7 +1554,7 @@ def main(argv=None):
                 )
                 report = bounded_comment(full_report, config=cfg)
                 raw_report = report.encode("utf-8")
-                if len(raw_report) > MAX_COMMENT_BYTES or not report.startswith(cfg.comment_marker):
+                if len(raw_report) > MAX_COMMENT_BYTES or not report.startswith(f"{cfg.comment_marker}\n"):
                     raise ValueError("generated report is oversized or missing its marker")
                 repository = os.environ.get("GITHUB_REPOSITORY", "")
                 if not live_pr_revisions_match(

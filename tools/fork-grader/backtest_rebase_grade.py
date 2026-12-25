@@ -268,7 +268,7 @@ def samples(history, per_window, windows, config=None):
     """Scan accepted PR merge commits backwards and stop at upstream parents and pins."""
     cfg = _get_config(config)
     lineage_kinds = cfg.lineage_keys
-    known = {m["commit"]: m for m in fp.upstream_merges(history)}
+    known = {m["commit"]: m for m in fp.upstream_merges(history, config=cfg)}
     stop_oids = {m["upstream_parent"] for m in known.values()}
     for upstream in cfg.upstreams.values():
         for pin in upstream.pins:
@@ -381,7 +381,6 @@ def outcome_table(results, history):
 
 
 def main(argv=None):
-    cfg = _get_config()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history", default="HEAD")
     parser.add_argument("--per-window", type=int, default=6)
@@ -403,6 +402,7 @@ def main(argv=None):
         help="Print the outcome table for finished --magnitude replays of --history",
     )
     args = parser.parse_args(argv)
+    cfg = _get_config()
     if args.outcomes_from:
         results = []
         for path in args.outcomes_from:
@@ -421,7 +421,7 @@ def main(argv=None):
         if len(parts) not in (1, 2):
             parser.error("--history must be a revision or BASE..HEAD range")
         history = "..".join(fp.resolve(revision) for revision in parts)
-        merges = fp.upstream_merges(history)[args.offset:]
+        merges = fp.upstream_merges(history, config=cfg)[args.offset:]
         merges = merges[:args.limit]
         errors = 0
         for merge in merges:

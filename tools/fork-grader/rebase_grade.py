@@ -135,7 +135,7 @@ def analyze(fp, base, head, cache=None, config=None):
         return cache[key]
 
     lineage_kinds = cfg.lineage_keys
-    history = cached(("history", origin), lambda: fp.upstream_merges(origin))
+    history = cached(("history", origin), lambda: fp.upstream_merges(origin, config=cfg))
     refs = dict(fp.latest_upstreams(history))
     evidence = {
         kind: {
@@ -466,8 +466,6 @@ def track_record(report, config=None):
 def path_advice(rows, config=None):
     """Suggest the most useful next step for one path. A prompt for review, not a required fix."""
     cfg = get_config(config)
-    if any(cfg.paths.is_lockfile(r["path"]) for r in rows):
-        return fg_config.LOCKFILE_ADVICE
     if any(cfg.paths.is_non_code_advice(r["path"]) for r in rows):
         return fg_config.NON_CODE_ADVICE
     if any(r["opaque"] for r in rows):

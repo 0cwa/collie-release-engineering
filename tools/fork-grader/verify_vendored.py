@@ -18,6 +18,16 @@ import tomllib
 
 
 CONFIG_ENV = "FORK_GRADER_CONFIG"
+CANONICAL_FILES = frozenset({
+    "fork_grader_config.py",
+    "check_upstream_hotspots.py",
+    "rebase_baselines.py",
+    "fork_footprint.py",
+    "rebase_grade.py",
+    "backtest_rebase_grade.py",
+    "verify_vendored.py",
+})
+HEX_OID_RE = re.compile(r"^[0-9a-f]{40,64}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -36,6 +46,7 @@ def _valid_plain_filename(name: object) -> bool:
         and "/" not in name
         and "\\" not in name
         and name not in (".", "..")
+        and not any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)
     )
 
 
@@ -56,9 +67,16 @@ def verify(
     vendor = data.get("vendor")
     if not isinstance(vendor, dict):
         return [f"missing [vendor] table in {config_path}"]
+    commit = vendor.get("commit")
+    if not isinstance(commit, str) or not HEX_OID_RE.match(commit):
+        problems.append(f"invalid vendor.commit in {config_path}: {commit!r}")
     files = vendor.get("files")
     if not isinstance(files, dict) or not files:
-        return [f"missing or empty [vendor.files] table in {config_path}"]
+        problems.append(f"missing or empty [vendor.files] table in {config_path}")
+        return problems
+
+    for name in sorted(CANONICAL_FILES - set(files.keys())):
+        problems.append(f"missing canonical file in [vendor.files]: {name}")
 
     base_dir = (target_dir if target_dir is not None else config_path.parent).resolve()
     canon_dir = canonical_dir.resolve() if canonical_dir is not None else None

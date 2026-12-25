@@ -72,10 +72,15 @@ lockfile_paths = ["gradle/verification-metadata.xml"]    # "regenerate, don't ha
 lockfile_names = ["Cargo.lock", "pnpm-lock.yaml"]
 security_regex = "(trust|credential|secret|crypto)"      # optional
 
-# Table ([paths.domain_hints.D1]) or array of tables ([[paths.domain_hints]])
+# Table ([paths.domain_hints.D1]) or array of tables ([[paths.domain_hints]]).
+# The final entry is the catch-all and upgrade-seam bucket.
 [paths.domain_hints.D1]
 title = "IPC and sandbox"
 keywords = ["ipc", "sandbox"]
+
+[paths.domain_hints.D6]
+title = "Signal Desktop merge seams and shared files"
+keywords = [""]
 
 [vendor]
 source_repo = "0cwa/collie-release-engineering"

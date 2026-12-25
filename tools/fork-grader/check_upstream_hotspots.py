@@ -104,6 +104,22 @@ def _latest_fork_base(ref, upstream: fg_config.UpstreamConfig):
     return maxima[0]
 
 
+def _latest_upstream_merge(ref, lineage_key, cfg):
+    raw = git("log", "--merges", "--date-order", "--format=%P%x00%B%x00", "--end-of-options", ref)
+    fields = raw.split("\0")
+    for parents, message in zip(fields[0::2], fields[1::2]):
+        parent_list = parents.split()
+        if len(parent_list) != 2:
+            continue
+        match = cfg.match_upstream_trailer(message, lineage=lineage_key)
+        if match:
+            _, _, upstream_ref = match
+            section = message.partition("Conflicts at merge time:")[2].strip().split("\n\n", 1)[0]
+            conflicts = set(re.findall(r"^[-*] (.+) \([^)]+\)$", section, re.M))
+            return parent_list[1], upstream_ref, conflicts
+    return None, None, set()
+
+
 def latest_upstream_release(ref, config=None):
     """Return the latest primary upstream parent, release name and recorded conflict paths.
 
@@ -111,19 +127,9 @@ def latest_upstream_release(ref, config=None):
     recorded merge commit exists in ``ref``.
     """
     cfg = get_config(config)
-    primary = cfg.hotspot.primary_lineage
-    raw = git("log", "--merges", "--date-order", "--format=%P%x00%B%x00", "--end-of-options", ref)
-    fields = raw.split("\0")
-    for parents, message in zip(fields[0::2], fields[1::2]):
-        parent_list = parents.split()
-        if len(parent_list) != 2:
-            continue
-        match = cfg.match_upstream_trailer(message, lineage=primary)
-        if match:
-            _, _, upstream_ref = match
-            section = message.partition("Conflicts at merge time:")[2].strip().split("\n\n", 1)[0]
-            conflicts = set(re.findall(r"^[-*] (.+) \([^)]+\)$", section, re.M))
-            return parent_list[1], upstream_ref, conflicts
+    parent, upstream_ref, conflicts = _latest_upstream_merge(ref, cfg.hotspot.primary_lineage, cfg)
+    if parent:
+        return parent, upstream_ref, conflicts
     fork_base = _latest_fork_base(ref, cfg.primary_upstream)
     if fork_base:
         return fork_base, f"fork-base@{fork_base[:12]}", set()
@@ -243,10 +249,24 @@ def upstream_sources(base, upstream_commit, config=None):
     """Use exact paths in trusted upstream trees, never a PR's directory conventions."""
     cfg = get_config(config)
     suffixes = cfg.hotspot.source_suffixes
-    return {
-        path for path in git("ls-tree", "-r", "--name-only", "-z", upstream_commit).split("\0")
-        if path.lower().endswith(suffixes) and not cfg.is_fork_owned(path)
-    }
+    refs = [upstream_commit]
+    seen = {upstream_commit}
+    for key in cfg.lineage_keys:
+        if key == cfg.hotspot.primary_lineage:
+            continue
+        other_commit, _, _ = _latest_upstream_merge(base, key, cfg)
+        if not other_commit:
+            other_commit = _latest_fork_base(base, cfg.upstreams[key])
+        if other_commit and other_commit not in seen:
+            seen.add(other_commit)
+            refs.append(other_commit)
+    sources = set()
+    for ref in refs:
+        sources.update(
+            path for path in git("ls-tree", "-r", "--name-only", "-z", ref).split("\0")
+            if path.lower().endswith(suffixes) and not cfg.is_fork_owned(path)
+        )
+    return sources
 
 
 class BusyFile(NamedTuple):
@@ -385,26 +405,30 @@ def check(base, head, reasons_text, days=None, min_commits=None, max_hunks=None,
 
 
 def main(argv=None):
-    cfg = get_config()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--days", type=int, default=cfg.hotspot.days)
-    parser.add_argument("--min-commits", type=int, default=cfg.hotspot.min_commits)
-    parser.add_argument("--max-hunks", type=int, default=cfg.hotspot.max_busy_hunks)
+    parser.add_argument("--days", type=int, default=None)
+    parser.add_argument("--min-commits", type=int, default=None)
+    parser.add_argument("--max-hunks", type=int, default=None)
     parser.add_argument(
         "--reasons-env",
-        default=cfg.reasons_env,
+        default=None,
         help="environment variable holding the pull request description",
     )
     args = parser.parse_args(argv)
+    cfg = get_config()
+    days = cfg.hotspot.days if args.days is None else args.days
+    min_commits = cfg.hotspot.min_commits if args.min_commits is None else args.min_commits
+    max_hunks = cfg.hotspot.max_busy_hunks if args.max_hunks is None else args.max_hunks
+    reasons_env = cfg.reasons_env if args.reasons_env is None else args.reasons_env
     ok = check(
         args.base,
         args.head,
-        os.environ.get(args.reasons_env, ""),
-        args.days,
-        args.min_commits,
-        args.max_hunks,
+        os.environ.get(reasons_env, ""),
+        days,
+        min_commits,
+        max_hunks,
         config=cfg,
     )
     return 0 if ok else 1

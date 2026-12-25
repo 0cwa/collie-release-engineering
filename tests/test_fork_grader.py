@@ -340,9 +340,9 @@ class SingleUpstreamEndToEndTests(unittest.TestCase):
         self.assertIn(report["grade"], grade.GRADES)
         self.assertEqual(report["generated"], 1)
         rendered = "\n".join(grade.render(report, fp.inline_code, config=self.cfg))
+        self.assertIn("1 generated file to regenerate, not merge by hand", rendered)
         self.assertIn("keep fork text in one block; don't extract code.", rendered)
         self.assertNotIn("don't extract code..", rendered)
-        self.assertEqual(grade.path_advice([{"path": "pnpm-lock.yaml", "opaque": False, "copied": False, "localization": False, "deleted_file": False, "prior_conflicts": 0, "churn": 0}], config=self.cfg), "regenerate, don't hand-merge.")
         self.assertEqual(grade.path_advice([{"path": "fastlane/a.txt", "opaque": False, "copied": False, "localization": False, "deleted_file": False, "prior_conflicts": 0, "churn": 0}], config=self.cfg), "keep fork text in one block; don't extract code.")
 
     def test_unverified_reachable_release_returns_question_mark_estimate(self):
@@ -459,6 +459,7 @@ class DualUpstreamEndToEndTests(unittest.TestCase):
 
         self.git("checkout", "-b", "molly", self.signal_base)
         self.write("app/src/main/Push.kt", "class Push { val p = 2 }\n")
+        self.write("app/src/main/MollyOnly.kt", "class MollyOnly { val m = 1 }\n")
         self.molly_base = self.commit("molly v8.19.2-4", date="2026-11-02T10:00:00+00:00")
 
         self.git("checkout", "main")
@@ -494,6 +495,16 @@ class DualUpstreamEndToEndTests(unittest.TestCase):
         self.write("app/src/main/Push.kt", "class Push { val p = 3 }\n")
         head = self.commit("add relay and modify push")
 
+        # Secondary upstream (Molly-only) source file must be budgeted in upstream_sources().
+        sources = hot.upstream_sources(self.base_head, self.signal_base, config=self.cfg)
+        self.assertIn("app/src/main/MollyOnly.kt", sources)
+        self.git("checkout", "-b", "feat/molly-only", self.base_head)
+        self.write("app/src/main/MollyOnly.kt", "class MollyOnly { val m = 2 }\n")
+        molly_head = self.commit("edit molly-only file")
+        _, busy_rows = hot.busy_file_edits(self.base_head, molly_head, config=self.cfg)
+        self.assertIn("app/src/main/MollyOnly.kt", {row.path for row in busy_rows})
+        self.git("checkout", "feat/relay")
+
         signal_tree = fp.tree_blobs(self.signal_base)
         molly_tree = fp.tree_blobs(self.molly_base)
         head_tree = fp.tree_blobs(head)
@@ -523,6 +534,9 @@ class DualUpstreamEndToEndTests(unittest.TestCase):
         self.assertTrue((dossier_dir / "INDEX.md").is_file())
         self.assertEqual(idx["provenance_counts"]["collie-original"], 1)
         self.assertEqual(idx["provenance_counts"]["collie-modified"], 1)
+        d1_md = (dossier_dir / "d1.md").read_text(encoding="utf-8")
+        self.assertNotIn("``", d1_md)
+        self.assertIn("- `app/src/main/CollieRelay.kt` — collie-original", d1_md)
 
         ent = fp.entanglement(self.base_head, head, history_ref=self.base_head, config=self.cfg)
         self.assertEqual(ent["drift_intersection"], ["app/src/main/Push.kt"])
@@ -597,6 +611,126 @@ class VendoringTests(unittest.TestCase):
             problems = verify_vendored.verify(bad_cfg)
             self.assertTrue(any("invalid filename" in p for p in problems))
 
+    def test_verify_rejects_omitted_canonical_bad_commit_and_nul_filename(self):
+        with tempfile.TemporaryDirectory() as raw:
+            target = Path(raw) / "downstream"
+            ci_dir = target / "tooling" / "ci"
+            ci_dir.mkdir(parents=True)
+            config_text = SINGLE_CONFIG_TEMPLATE.format(fork_bases="", pins_block="")
+            config_path = ci_dir / "fork_grader.toml"
+            config_path.write_text(config_text, encoding="utf-8")
+            fake_commit = "1234567890abcdef1234567890abcdef12345678"
+            hashes = sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit)
+
+            # Omitted canonical file (verify_vendored.py itself) is rejected.
+            incomplete_lines = [
+                config_text,
+                "[vendor]",
+                f'commit = "{fake_commit}"',
+                "[vendor.files]",
+                *[f'"{name}" = "{digest}"' for name, digest in sorted(hashes.items()) if name != "verify_vendored.py"],
+            ]
+            incomplete_cfg = ci_dir / "incomplete.toml"
+            incomplete_cfg.write_text("\n".join(incomplete_lines) + "\n", encoding="utf-8")
+            problems = verify_vendored.verify(incomplete_cfg)
+            self.assertTrue(any("missing canonical file" in p and "verify_vendored.py" in p for p in problems))
+            with self.assertRaises(fg_config.ConfigError):
+                fg_config.load_config(incomplete_cfg)
+
+            # Bad vendor.commit is rejected.
+            bad_commit_cfg = ci_dir / "bad_commit.toml"
+            bad_commit_lines = [
+                config_text,
+                "[vendor]",
+                'commit = "not-a-sha"',
+                "[vendor.files]",
+                *[f'"{name}" = "{digest}"' for name, digest in sorted(hashes.items())],
+            ]
+            bad_commit_cfg.write_text("\n".join(bad_commit_lines) + "\n", encoding="utf-8")
+            problems = verify_vendored.verify(bad_commit_cfg)
+            self.assertTrue(any("vendor.commit" in p for p in problems))
+
+            # NUL byte filename is rejected by both verifier and config loader.
+            nul_cfg = ci_dir / "nul.toml"
+            nul_lines = [
+                config_text,
+                "[vendor]",
+                f'commit = "{fake_commit}"',
+                "[vendor.files]",
+                *[f'"{name}" = "{digest}"' for name, digest in sorted(hashes.items())],
+                f'"evil\\u0000.py" = "{"0" * 64}"',
+            ]
+            nul_cfg.write_text("\n".join(nul_lines) + "\n", encoding="utf-8")
+            problems = verify_vendored.verify(nul_cfg)
+            self.assertTrue(any("invalid filename" in p for p in problems))
+            with self.assertRaises(fg_config.ConfigError):
+                fg_config.load_config(nul_cfg)
+
+    def test_sync_vendor_rejects_symlinks_and_escapes_and_handles_quoted_headers(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            outside = root / "outside"
+            outside.mkdir()
+            target = root / "downstream"
+            ci_dir = target / "tooling" / "ci"
+            ci_dir.mkdir(parents=True)
+            fake_commit = "1234567890abcdef1234567890abcdef12345678"
+
+            # Escaping target_subdir is rejected.
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit, target_subdir="../outside")
+
+            # Symlink dest_dir is rejected.
+            link_dir = target / "tooling" / "linked_ci"
+            link_dir.symlink_to(outside)
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit, target_subdir="tooling/linked_ci")
+
+            # Symlink config_path is rejected.
+            real_cfg = outside / "fork_grader.toml"
+            real_cfg.write_text(SINGLE_CONFIG_TEMPLATE.format(fork_bases="", pins_block=""), encoding="utf-8")
+            cfg_path = ci_dir / "fork_grader.toml"
+            cfg_path.symlink_to(real_cfg)
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit)
+            cfg_path.unlink()
+
+            # Quoted/spaced [vendor] / [vendor.files] with CRLF preserves non-vendor data.
+            crlf_cfg = (
+                SINGLE_CONFIG_TEMPLATE.format(fork_bases="", pins_block="")
+                + '\n[ "vendor" ]\ncommit = "old"\n[ "vendor" . "files" ] # comment\n"x.py" = "0"\n'
+            ).replace("\n", "\r\n")
+            cfg_path.write_bytes(crlf_cfg.encode("utf-8"))
+            orig_non_vendor = {k: v for k, v in tomllib.loads(crlf_cfg).items() if k != "vendor"}
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit, source_repo='bad"repo')
+            sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit)
+            updated_text = cfg_path.read_text(encoding="utf-8")
+            self.assertEqual(
+                {k: v for k, v in tomllib.loads(updated_text).items() if k != "vendor"},
+                orig_non_vendor,
+            )
+
+            # Symlink dst file is rejected.
+            dst_file = ci_dir / "rebase_grade.py"
+            dst_file.unlink()
+            dst_file.symlink_to(GRADER_DIR / "rebase_grade.py")
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(target, canonical_dir=GRADER_DIR, commit=fake_commit)
+            dst_file.unlink()
+
+            # Symlink src file is rejected.
+            fake_canon = root / "canon"
+            fake_canon.mkdir()
+            for name in sync_vendor.CANONICAL_FILES:
+                src = fake_canon / name
+                if name == "rebase_grade.py":
+                    src.symlink_to(GRADER_DIR / name)
+                else:
+                    src.write_bytes((GRADER_DIR / name).read_bytes())
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(target, canonical_dir=fake_canon, commit=fake_commit)
+
 
 class ValidateWorkflowRunTests(unittest.TestCase):
     def setUp(self):
@@ -658,6 +792,7 @@ class ValidateWorkflowRunTests(unittest.TestCase):
     def test_conditional_unshallow_flag(self):
         pr_obj = {
             "number": 12,
+            "state": "open",
             "head": {"sha": self.head_sha, "repo": {"full_name": "fork-owner/collie"}},
             "base": {"sha": self.base_sha, "repo": {"full_name": "0cwa/collie"}},
         }
@@ -672,6 +807,57 @@ class ValidateWorkflowRunTests(unittest.TestCase):
             fetch_cmd = mock_run.call_args[0][0]
             self.assertEqual("--unshallow" in fetch_cmd, expect_flag)
 
+    def test_validate_workflow_run_rejects_bad_types_and_closed_pr(self):
+        self.assertIsNone(fp.validate_workflow_run([], self.meta, "0cwa/collie", "tok", config=self.cfg))
+        self.assertIsNone(fp.validate_workflow_run(self.event, [], "0cwa/collie", "tok", config=self.cfg))
+        for bad_run_id in (None, True, 0):
+            bad_event = {"workflow_run": {**self.event["workflow_run"], "id": bad_run_id}}
+            bad_meta = {**self.meta, "run_id": bad_run_id}
+            self.assertIsNone(fp.validate_workflow_run(bad_event, bad_meta, "0cwa/collie", "tok", config=self.cfg))
+        for bad_pr in (True, 0):
+            pr_obj = {
+                "number": bad_pr,
+                "state": "open",
+                "head": {"sha": self.head_sha, "repo": {"full_name": "fork-owner/collie"}},
+                "base": {"sha": self.base_sha, "repo": {"full_name": "0cwa/collie"}},
+            }
+            bad_meta = {**self.meta, "pr_number": bad_pr}
+            with patch.object(fp, "urlopen", return_value=self._mock_response([pr_obj])):
+                self.assertIsNone(fp.validate_workflow_run(self.event, bad_meta, "0cwa/collie", "tok", config=self.cfg))
+        open_pr = {
+            "number": 12,
+            "state": "open",
+            "head": {"sha": self.head_sha, "repo": {"full_name": "fork-owner/collie"}},
+            "base": {"sha": self.base_sha, "repo": {"full_name": "0cwa/collie"}},
+        }
+        closed_pr = {**open_pr, "state": "closed"}
+        with patch.object(fp, "urlopen", side_effect=[self._mock_response([open_pr]), self._mock_response(closed_pr)]), \
+             patch.object(fp, "git", return_value=b"false\n"), \
+             patch.object(subprocess, "run"), \
+             patch.object(subprocess, "check_output", side_effect=[self.merge_sha + "\n", f"{self.base_sha} {self.head_sha}\n"]):
+            self.assertIsNone(fp.validate_workflow_run(self.event, self.meta, "0cwa/collie", "tok", config=self.cfg))
+
+    def test_sticky_comment_handles_none_body_and_user(self):
+        pr_obj = {
+            "base": {"sha": self.base_sha},
+            "head": {"sha": self.head_sha},
+        }
+        comments = [
+            {"id": 1, "body": None, "user": None},
+            {"id": 2, "body": f"{self.cfg.comment_marker}\nold", "user": {"type": "Bot", "login": "github-actions[bot]"}},
+        ]
+        env = {"GITHUB_TOKEN": "tok", "GITHUB_REPOSITORY": "0cwa/collie", "PR_NUMBER": "12"}
+        responses = [
+            self._mock_response(pr_obj),
+            self._mock_response(comments),
+            self._mock_response(pr_obj),
+            self._mock_response({"id": 2}),
+        ]
+        responses[1].__enter__.return_value.headers = {}
+        with patch.dict(os.environ, env), patch.object(fp, "urlopen", side_effect=responses):
+            result = fp.sticky_comment("body", self.base_sha, self.head_sha, config=self.cfg)
+        self.assertEqual(result, {"id": 2})
+
     def test_post_report_uses_configured_marker(self):
         body = f"{self.cfg.comment_marker}\nBase: `{self.base_sha}`\nHead: `{self.head_sha}`\n"
         encoded = base64.b64encode(body.encode("utf-8")).decode("ascii")
@@ -684,6 +870,46 @@ class ValidateWorkflowRunTests(unittest.TestCase):
         with patch.dict(os.environ, env), patch.object(fp, "sticky_comment", return_value={"id": 1}) as mock_comment:
             fp.post_report("0cwa/collie", "12", self.base_sha, self.head_sha, encoded, config=self.cfg)
             mock_comment.assert_called_once()
+        bad_marker = f"{self.cfg.comment_marker}extra\nBase: `{self.base_sha}`\nHead: `{self.head_sha}`\n"
+        bad_encoded = base64.b64encode(bad_marker.encode("utf-8")).decode("ascii")
+        with patch.dict(os.environ, env), self.assertRaises(ValueError):
+            fp.post_report("0cwa/collie", "12", self.base_sha, self.head_sha, bad_encoded, config=self.cfg)
+
+    def test_help_works_without_config(self):
+        env = {k: v for k, v in os.environ.items() if k != fg_config.CONFIG_ENV}
+        for mod in (hot, backtest):
+            with patch.dict(os.environ, env, clear=True), patch("sys.stdout", io.StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    mod.main(["--help"])
+                self.assertEqual(ctx.exception.code, 0)
+
+    def test_target_policy_matches_checks_checker_config_and_sibling_toml(self):
+        here = Path(fp.__file__).resolve().parent
+        checker_text = (here / "check_upstream_hotspots.py").read_text(encoding="utf-8")
+        config_py_text = (here / "fork_grader_config.py").read_text(encoding="utf-8")
+        mapping = {
+            "tooling/ci/check_upstream_hotspots.py": checker_text,
+            "tooling/ci/fork_grader_config.py": config_py_text,
+        }
+        with patch.object(fp, "ref_text", side_effect=lambda _base, path: mapping.get(path)):
+            self.assertTrue(fp.target_policy_matches("base", config=self.cfg))
+            mapping["tooling/ci/fork_grader_config.py"] = "# drifted\n"
+            self.assertFalse(fp.target_policy_matches("base", config=self.cfg))
+
+        # When cfg.path is a sibling fork_grader.toml, it must also match base.
+        sibling_cfg = MagicMock()
+        sibling_path = here / "fork_grader.toml"
+        sibling_cfg.path = sibling_path
+        mapping["tooling/ci/fork_grader_config.py"] = config_py_text
+        mapping["tooling/ci/fork_grader.toml"] = "# drifted toml\n"
+        real_is_file = Path.is_file
+        real_read_text = Path.read_text
+        with patch.object(fp, "ref_text", side_effect=lambda _base, path: mapping.get(path)), \
+             patch.object(Path, "is_file", lambda p: True if p == sibling_path else real_is_file(p)), \
+             patch.object(Path, "read_text", lambda p, *a, **kw: "# exact toml\n" if p == sibling_path else real_read_text(p, *a, **kw)):
+            self.assertFalse(fp.target_policy_matches("base", config=sibling_cfg))
+            mapping["tooling/ci/fork_grader.toml"] = "# exact toml\n"
+            self.assertTrue(fp.target_policy_matches("base", config=sibling_cfg))
 
 
 if __name__ == "__main__":
