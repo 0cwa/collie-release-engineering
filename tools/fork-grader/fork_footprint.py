@@ -1003,7 +1003,7 @@ def markdown(report):
     return "\n".join(lines) + "\n"
 
 
-def pr_markdown(report, config=None):
+def pr_markdown(report, config=None, waiting_upstreams=None):
     cfg = get_config(config)
     primary = cfg.hotspot.primary_lineage
     primary_name = cfg.primary_upstream.display_name
@@ -1052,7 +1052,9 @@ def pr_markdown(report, config=None):
                 )
     import rebase_grade
 
-    lines = rebase_grade.report_lines(sys.modules[__name__], base, head, config=cfg) + busy_upstream_lines(
+    lines = rebase_grade.report_lines(
+        sys.modules[__name__], base, head, config=cfg, waiting_upstreams=waiting_upstreams
+    ) + busy_upstream_lines(
         base, head, edits, divergence, reference, config=cfg, primary_name=primary_name
     )
     return "\n".join(lines).rstrip() + "\n"
@@ -1522,6 +1524,13 @@ def main(argv=None):
     p.add_argument("--post-comment", action="store_true")
     p.add_argument("--markdown", action="store_true")
     p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--waiting-upstream",
+        action="append",
+        default=[],
+        metavar="LINEAGE=REF@SHA",
+        help="Optional waiting upstream commit for live conflict replay (also $FORK_GRADER_WAITING_UPSTREAM)",
+    )
     p = sub.add_parser("post-report", help="validate and post a bounded report from the trusted validation job")
     p.add_argument("--repository", required=True)
     p.add_argument("--pr", required=True)
@@ -1548,9 +1557,15 @@ def main(argv=None):
                     f.write("should_comment=false\n")
                 print("Comment skipped: workflow run did not map to one current validated pull request.")
             else:
+                import rebase_grade
+
+                waiting = rebase_grade.parse_waiting_upstreams(
+                    env_value=os.environ.get(rebase_grade.WAITING_UPSTREAM_ENV)
+                )
                 full_report = pr_markdown(
                     entanglement(result["base_sha"], result["head_sha"], history_ref=result["base_sha"], config=cfg),
                     config=cfg,
+                    waiting_upstreams=waiting,
                 )
                 report = bounded_comment(full_report, config=cfg)
                 raw_report = report.encode("utf-8")
@@ -1593,8 +1608,14 @@ def main(argv=None):
             report = entanglement(args.base, args.head, config=cfg)
             print(markdown(report) if args.markdown else json.dumps(json_safe(report), indent=2, ensure_ascii=True))
         else:
+            import rebase_grade
+
+            waiting = rebase_grade.parse_waiting_upstreams(
+                args.waiting_upstream,
+                os.environ.get(rebase_grade.WAITING_UPSTREAM_ENV),
+            )
             report = entanglement(args.base, args.head, history_ref=args.base, config=cfg)
-            body = pr_markdown(report, config=cfg)
+            body = pr_markdown(report, config=cfg, waiting_upstreams=waiting)
             summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
             if summary_path:
                 with open(summary_path, "a", encoding="utf-8") as f:

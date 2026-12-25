@@ -27,28 +27,7 @@ def _get_config(config=None) -> fg_config.ForkGraderConfig:
 
 
 def replay(base, upstream):
-    result = subprocess.run(
-        [
-            "git", f"--attr-source={base}", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-            "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
-            base, upstream,
-        ],
-        cwd=fp.REPO,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    if result.returncode not in (0, 1):
-        raise ValueError("merge-tree did not produce a valid replay")
-    fields = result.stdout.split(b"\0")
-    if not fields or not re.fullmatch(b"[0-9a-f]{40,64}", fields[0]):
-        raise ValueError("merge-tree output missing result tree")
-    paths = {
-        re.sub(f"~({base}|{upstream})$", "", p.decode("utf-8", errors="surrogateescape"))
-        for p in fields[1:] if p
-    }
-    if bool(paths) != (result.returncode == 1):
-        raise ValueError("merge-tree conflict status disagrees with paths")
-    return fields[0].decode("ascii"), paths
+    return grade.merge_tree_conflicts(fp.REPO, base, upstream)
 
 
 def replay_conflicts(base, upstream):
@@ -65,67 +44,12 @@ def conflict_regions(tree, path):
 
 
 def parse_conflict_regions(data):
-    if b"\0" in data:
-        return None
-    regions = []
-    current = None
-    marker_width = None
-    separator = False
-    for line in data.splitlines(keepends=True):
-        opening = re.match(rb"^(<{7,}) ", line)
-        closing = re.match(rb"^(>{7,}) ", line)
-        if opening:
-            if current is not None:
-                return None
-            current, marker_width, separator = [], len(opening[1]), False
-        elif closing:
-            if current is None or len(closing[1]) != marker_width or not separator:
-                return None
-            regions.append(b"".join(current))
-            current = None
-        elif current is not None:
-            if line.rstrip(b"\r\n") == b"=" * marker_width:
-                if separator:
-                    return None
-                separator = True
-            current.append(line)
-    return Counter(regions) if regions and current is None else None
+    return grade.parse_conflict_regions(data)
 
 
 def batch_conflict_regions(tree, paths):
     """Read the requested blobs in one Git invocation (NUL-safe paths/headers)."""
-    names = sorted(paths)
-    if not names:
-        return {}
-    queries = b"".join(tree.encode("ascii") + b":" + p.encode("utf-8", "surrogateescape") + b"\0" for p in names)
-    proc = subprocess.run(
-        ["git", "cat-file", "--batch", "-Z"],
-        cwd=fp.REPO,
-        input=queries,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        check=True,
-    )
-    data, pos, result = proc.stdout, 0, {}
-    for path in names:
-        end = data.index(b"\0", pos)
-        header = data[pos:end]
-        pos = end + 1
-        if header.endswith(b" missing"):
-            result[path] = None
-            continue
-        match = re.fullmatch(rb"[0-9a-f]{40,64} (\w+) (\d+)", header)
-        if not match:
-            raise ValueError("Malformed cat-file batch header")
-        size = int(match[2])
-        end = pos + size
-        if end >= len(data) or data[end] != 0:
-            raise ValueError("Malformed cat-file batch body")
-        result[path] = parse_conflict_regions(data[pos:end]) if match[1] == b"blob" else None
-        pos = end + 1
-    if pos != len(data):
-        raise ValueError("Unexpected trailing cat-file batch records")
-    return result
+    return grade.batch_conflict_regions(fp.REPO, tree, paths)
 
 
 def shared_region_outcomes(before_tree, after_tree, touched):
@@ -151,69 +75,12 @@ def compare(before, after):
 
 def region_lines(regions):
     """Count region-body lines, excluding the separator; not elapsed labor."""
-    return sum(max(0, len(body.splitlines()) - 1) * count for body, count in regions.items())
+    return grade.region_lines(regions)
 
 
 def conflict_magnitude(before_tree, after_tree, before, after):
     """Compare every conflicted path, including indirect/shared paths."""
-    rows = []
-    left_entries, right_entries = (
-        grade.tree_entries(fp, t) if before & after else {}
-        for t in (before_tree, after_tree)
-    )
-    left_regions = batch_conflict_regions(before_tree, before)
-    right_regions = batch_conflict_regions(after_tree, after)
-    for path in sorted(before | after):
-        left = left_regions[path] if path in before else Counter()
-        right = right_regions[path] if path in after else Counter()
-        classification = "new_path" if path not in before else "removed_path" if path not in after else "shared_path"
-        row = {
-            "path": path,
-            "classification": classification,
-            "before_regions": None if left is None else sum(left.values()),
-            "after_regions": None if right is None else sum(right.values()),
-        }
-        entry = left_entries.get(path)
-        if classification == "shared_path" and entry and entry == right_entries.get(path):
-            row.update(added_bodies=0, removed_bodies=0, added_body_lines=0, removed_body_lines=0, outcome="unchanged")
-        elif left is None or right is None:
-            row.update(
-                added_bodies=None,
-                removed_bodies=None,
-                added_body_lines=None,
-                removed_body_lines=None,
-                outcome="unknown",
-            )
-        else:
-            added, removed = right - left, left - right
-            row.update(
-                added_bodies=sum(added.values()),
-                removed_bodies=sum(removed.values()),
-                added_body_lines=region_lines(added),
-                removed_body_lines=region_lines(removed),
-                outcome="changed" if added or removed else "unchanged",
-            )
-        rows.append(row)
-    known = [r for r in rows if r["outcome"] != "unknown"]
-    measured = [r for r in known if r["before_regions"] is not None]
-    totals = {
-        field: sum(r[field] for r in measured)
-        for field in ("before_regions", "after_regions", "added_bodies", "removed_bodies", "added_body_lines", "removed_body_lines")
-    }
-    totals.update(
-        new_paths=len(after - before),
-        removed_paths=len(before - after),
-        shared_paths=len(before & after),
-        shared_more_regions=sum(r["classification"] == "shared_path" and r["after_regions"] > r["before_regions"] for r in measured),
-        shared_fewer_regions=sum(r["classification"] == "shared_path" and r["after_regions"] < r["before_regions"] for r in measured),
-        shared_changed_same_count=sum(
-            r["classification"] == "shared_path" and r["outcome"] == "changed" and r["before_regions"] == r["after_regions"]
-            for r in measured
-        ),
-        unknown_paths=sum(r["outcome"] == "unknown" for r in rows),
-        measured_paths=len(known),
-    )
-    return {"totals": totals, "paths": rows}
+    return grade.conflict_magnitude(fp, before_tree, after_tree, before, after)
 
 
 def integration_resolution(merge):

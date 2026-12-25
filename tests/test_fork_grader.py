@@ -912,5 +912,313 @@ class ValidateWorkflowRunTests(unittest.TestCase):
             self.assertTrue(fp.target_policy_matches("base", config=sibling_cfg))
 
 
+class LiveReplayAndCouplingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo, self.git, self.write, self.commit = _git_repo(self.root)
+        self.addCleanup(patch.stopall)
+        patch.object(fp, "REPO", self.repo).start()
+        patch.object(hot, "REPO_DIR", self.repo).start()
+
+        # Upstream baseline includes TS, Kotlin/Java, and Rust modules.
+        self.write("ts/shared/util.ts", "export function helper() { return 1; }\nexport const line2 = 2;\n")
+        self.write("ts/shared/index.ts", "export * from './util';\n")
+        self.write("ts/preexisting.ts", "export const pre = 'base';\nexport const keep = 1;\n")
+        self.write("ts/unrelated.ts", "export const u = 1;\n")
+        self.write("app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java", "package org.thoughtcrime.securesms.util;\npublic class TextSecurePreferences {}\n")
+        self.write("app/src/main/kotlin/dev/notune/transcribe/api/TranscribeApi.kt", "package dev.notune.transcribe.api\ninterface TranscribeApi\n")
+        self.write("crates/core/src/crypto/mod.rs", "pub mod keys;\n")
+        self.write("crates/core/src/config.rs", "pub const MODE: &str = \"a\";\n")
+        self.upstream_base = self.commit("upstream v8.39.0", date="2026-12-01T10:00:00+00:00")
+
+        # Fork branch diverges on preexisting.ts (creates a pre-existing conflict vs waiting upstream).
+        self.git("checkout", "-b", "fork-main", self.upstream_base)
+        self.write("ts/preexisting.ts", "export const pre = 'fork';\nexport const keep = 1;\n")
+        self.fork_base = self.commit("fork pre-existing edit", date="2026-12-02T10:00:00+00:00")
+
+        # Waiting upstream modifies preexisting.ts and shared/util.ts and TextSecurePreferences.java.
+        self.git("checkout", "-b", "upstream-waiting", self.upstream_base)
+        self.write("ts/preexisting.ts", "export const pre = 'upstream-next';\nexport const keep = 1;\n")
+        self.write("ts/shared/util.ts", "export function helper() { return 42; }\nexport const line2 = 2;\n")
+        self.write(
+            "app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java",
+            "package org.thoughtcrime.securesms.util;\npublic class TextSecurePreferences { public static final int V = 2; }\n",
+        )
+        self.waiting_sha = self.commit("upstream v8.40.0", date="2026-12-10T10:00:00+00:00")
+
+        cfg_text = (
+            SINGLE_CONFIG_TEMPLATE.format(
+                fork_bases=f'"{self.upstream_base}"',
+                pins_block=_make_pins_block("signal", [("v8.39.0", self.upstream_base)]),
+            )
+            .replace(
+                'source_suffixes = [".ts", ".js", ".css"]',
+                'source_suffixes = [".ts", ".tsx", ".js", ".kt", ".java", ".rs"]',
+            )
+            .replace(
+                'runtime_suffixes = [".ts", ".js", ".json"]',
+                'runtime_suffixes = [".ts", ".tsx", ".js", ".kt", ".java", ".rs", ".json"]',
+            )
+        )
+        self.config_path = _write_config(self.root, cfg_text)
+        patch.dict(os.environ, {fg_config.CONFIG_ENV: str(self.config_path)}).start()
+        self.cfg = fg_config.load_config()
+
+    def test_parse_waiting_upstreams_and_cli_override(self):
+        sha1 = "a" * 40
+        sha2 = "b" * 40
+        parsed = grade.parse_waiting_upstreams(
+            entries=[f"signal=v8.41.0@{sha2}"],
+            env_value=f"signal=v8.40.0@{sha1}, molly={sha1}",
+        )
+        self.assertEqual(parsed["signal"], ("v8.41.0", sha2))
+        self.assertEqual(parsed["molly"], (sha1[:12], sha1))
+        self.assertEqual(grade.parse_waiting_upstreams([], ""), {})
+        for bad in ("no-equals", "BAD=abc1234", "signal=not-hex", "signal=v1@"):
+            with self.assertRaises(ValueError, msg=bad):
+                grade.parse_waiting_upstreams([bad])
+
+    def test_live_replay_conflict_clean_and_preexisting(self):
+        waiting = {"signal": ("v8.40.0", self.waiting_sha)}
+
+        # 1) PR adding a real merge conflict against waiting upstream.
+        self.git("checkout", "-b", "pr/conflict", self.fork_base)
+        self.write("ts/shared/util.ts", "export function helper() { return 999; }\nexport const line2 = 2;\n")
+        head_conflict = self.commit("edit shared/util.ts")
+        report_conflict = grade.analyze(fp, self.fork_base, head_conflict, config=self.cfg, waiting_upstreams=waiting)
+        live = report_conflict["live_replay"]["signal"]
+        self.assertEqual(live["status"], "ok")
+        self.assertEqual(live["ref"], "v8.40.0")
+        self.assertEqual(live["commit"], self.waiting_sha)
+        self.assertEqual(live["base_conflict_count"], 1)
+        self.assertEqual(live["head_conflict_count"], 2)
+        self.assertEqual(live["added_conflict_paths"], ["ts/shared/util.ts"])
+        self.assertGreater(live["added_conflict_lines"], 0)
+        rendered_conflict = "\n".join(grade.render(report_conflict, fp.inline_code, config=self.cfg))
+        self.assertIn(
+            "- Waiting Signal Desktop v8.40.0: this PR adds 1 conflicting file (`ts/shared/util.ts`).",
+            rendered_conflict,
+        )
+
+        # 2) PR touching unrelated file -> pre-existing conflict must NOT false-positive!
+        self.git("checkout", "-b", "pr/clean", self.fork_base)
+        self.write("ts/unrelated.ts", "export const u = 2;\n")
+        head_clean = self.commit("edit unrelated.ts")
+        report_clean = grade.analyze(fp, self.fork_base, head_clean, config=self.cfg, waiting_upstreams=waiting)
+        live_clean = report_clean["live_replay"]["signal"]
+        self.assertEqual(live_clean["status"], "ok")
+        self.assertEqual(live_clean["base_conflict_count"], 1)
+        self.assertEqual(live_clean["head_conflict_count"], 1)
+        self.assertEqual(live_clean["added_conflict_paths"], [])
+        self.assertEqual(live_clean["added_conflict_lines"], 0)
+        rendered_clean = "\n".join(grade.render(report_clean, fp.inline_code, config=self.cfg))
+        self.assertIn("- Waiting Signal Desktop v8.40.0: 0 added conflicts measured.", rendered_clean)
+
+        # 3) PR adding conflict lines in the already-conflicting file.
+        self.git("checkout", "-b", "pr/more-lines", self.fork_base)
+        self.write("ts/preexisting.ts", "export const pre = 'fork-expanded';\nexport const extra = 99;\nexport const keep = 1;\n")
+        head_more = self.commit("expand preexisting conflict")
+        report_more = grade.analyze(fp, self.fork_base, head_more, config=self.cfg, waiting_upstreams=waiting)
+        live_more = report_more["live_replay"]["signal"]
+        self.assertEqual(live_more["status"], "ok")
+        self.assertEqual(live_more["added_conflict_paths"], [])
+        self.assertGreater(live_more["added_conflict_lines"], 0)
+        rendered_more = "\n".join(grade.render(report_more, fp.inline_code, config=self.cfg))
+        self.assertIn("in already-conflicting file(s).", rendered_more)
+
+        # 4) Missing commit or already-ancestor commit falls back silently.
+        missing = {"signal": ("v9.0.0", "f" * 40)}
+        ancestor = {"signal": ("v8.39.0", self.upstream_base)}
+        for ignored in (missing, ancestor, None, {}):
+            rep = grade.analyze(fp, self.fork_base, head_clean, config=self.cfg, waiting_upstreams=ignored)
+            self.assertNotIn("live_replay", rep)
+            rendered = "\n".join(grade.render(rep, fp.inline_code, config=self.cfg))
+            self.assertNotIn("- Waiting ", rendered)
+
+        # 5) Replay failure degrades cleanly to status="unavailable" without crashing pr_markdown.
+        with patch.object(grade, "merge_tree_conflicts", side_effect=RuntimeError("boom")), \
+             patch("sys.stderr", io.StringIO()):
+            rep_err = grade.analyze(fp, self.fork_base, head_clean, config=self.cfg, waiting_upstreams=waiting)
+            self.assertEqual(rep_err["live_replay"]["signal"]["status"], "unavailable")
+            ent = fp.entanglement(self.fork_base, head_clean, history_ref=self.fork_base, config=self.cfg)
+            md = fp.pr_markdown(ent, config=self.cfg, waiting_upstreams=waiting)
+            self.assertIn("live conflict replay unavailable", md)
+
+        # 6) Cap >5 conflicting paths to 5 + "and M more".
+        many_paths = [f"ts/f{i}.ts" for i in range(7)]
+        rendered_many = "\n".join(grade.live_replay_lines({
+            "lineage_names": {"signal": "Signal Desktop"},
+            "live_replay": {
+                "signal": {
+                    "ref": "v8.40.0",
+                    "commit": self.waiting_sha,
+                    "added_conflict_paths": many_paths,
+                    "added_conflict_lines": 10,
+                    "status": "ok",
+                }
+            },
+        }, fp.inline_code, config=self.cfg))
+        self.assertIn("7 conflicting files", rendered_many)
+        self.assertIn("and 2 more", rendered_many)
+
+    def test_owned_file_coupling_jvm_ts_rust_and_ungraded_invariance(self):
+        self.git("checkout", "-b", "pr/owned-coupling", self.fork_base)
+        self.write(
+            "ts/collie/feature.ts",
+            "import {\n  helper,\n} from '../shared/util.js';\n"
+            "import { x } from '../shared';\n"
+            "import { external } from 'some-npm-pkg';\n"
+            "export const run = () => [helper(), x, external];\n",
+        )
+        self.write(
+            "app/src/main/kotlin/im/collie/CollieFeature.kt",
+            "package im.collie\n"
+            "import android.os.Bundle\n"
+            "import org.thoughtcrime.securesms.util.TextSecurePreferences\n"
+            "import dev.notune.transcribe.api.*\n"
+            "class CollieFeature\n",
+        )
+        self.write(
+            "crates/core/src/collie_ext.rs",
+            "use std::fmt;\n"
+            "use crate::crypto::keys;\n"
+            "pub fn mode() -> &'static str { crate::config::MODE }\n",
+        )
+        head = self.commit("add collie-owned files importing upstream modules")
+
+        expected_modules = sorted([
+            "ts/shared/util.ts",
+            "ts/shared/index.ts",
+            "app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java",
+            "app/src/main/kotlin/dev/notune/transcribe/api/TranscribeApi.kt",
+            "crates/core/src/crypto/mod.rs",
+            "crates/core/src/config.rs",
+        ])
+
+        # Without waiting upstream.
+        rep_no_wait = grade.analyze(fp, self.fork_base, head, config=self.cfg)
+        self.assertEqual(rep_no_wait["owned_coupling"]["owned_files"], 3)
+        self.assertEqual(rep_no_wait["owned_coupling"]["upstream_modules"], expected_modules)
+        self.assertEqual(rep_no_wait["owned_coupling"]["changed_in_waiting"], {})
+        rendered_no_wait = "\n".join(grade.render(rep_no_wait, fp.inline_code, config=self.cfg))
+        self.assertIn(
+            "- Owned-file coupling (ungraded): 3 Collie-owned files import 6 upstream modules.",
+            rendered_no_wait,
+        )
+
+        # With waiting upstream changing 2 of those imported modules.
+        waiting = {"signal": ("v8.40.0", self.waiting_sha)}
+        rep_wait = grade.analyze(fp, self.fork_base, head, config=self.cfg, waiting_upstreams=waiting)
+        changed = rep_wait["owned_coupling"]["changed_in_waiting"]["signal"]
+        self.assertEqual(changed, [
+            "app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java",
+            "ts/shared/util.ts",
+        ])
+        rendered_wait = "\n".join(grade.render(rep_wait, fp.inline_code, config=self.cfg))
+        self.assertIn(
+            "- Owned-file coupling (ungraded): 3 Collie-owned files import 6 upstream modules, "
+            "2 of them changed in waiting Signal Desktop v8.40.0 "
+            "(`app/src/main/java/org/thoughtcrime/securesms/util/TextSecurePreferences.java`, `ts/shared/util.ts`).",
+            rendered_wait,
+        )
+
+        # Grade itself is strictly unaffected by owned_coupling.
+        self.assertEqual(rep_wait["grade"], rep_no_wait["grade"])
+        self.assertEqual(rep_wait["reasons"], rep_no_wait["reasons"])
+        self.assertEqual(rep_wait["lineages"], rep_no_wait["lineages"])
+        self.assertEqual(rep_wait["drivers"], rep_no_wait["drivers"])
+
+        # Compare against a PR with the same count of owned files and zero upstream imports.
+        self.git("checkout", "-b", "pr/owned-decoupled", self.fork_base)
+        self.write("ts/collie/feature.ts", "export const run = () => 1;\n")
+        self.write("app/src/main/kotlin/im/collie/CollieFeature.kt", "package im.collie\nclass CollieFeature\n")
+        self.write("crates/core/src/collie_ext.rs", "pub fn mode() -> u32 { 1 }\n")
+        head_decoupled = self.commit("add decoupled collie-owned files")
+        rep_decoupled = grade.analyze(fp, self.fork_base, head_decoupled, config=self.cfg)
+        self.assertEqual(rep_decoupled["owned_coupling"]["upstream_modules"], [])
+        self.assertEqual(rep_decoupled["grade"], rep_no_wait["grade"])
+        self.assertEqual(rep_decoupled["reasons"], rep_no_wait["reasons"])
+        self.assertNotIn("Owned-file coupling", "\n".join(grade.render(rep_decoupled, fp.inline_code, config=self.cfg)))
+
+        # Waiting upstream that changes 0 imported modules.
+        self.git("checkout", "-b", "upstream-waiting-other", self.upstream_base)
+        self.write("ts/unrelated.ts", "export const u = 99;\n")
+        other_waiting = self.commit("unrelated upstream update")
+        rep_zero = grade.analyze(
+            fp, self.fork_base, head, config=self.cfg, waiting_upstreams={"signal": ("v8.40.1", other_waiting)}
+        )
+        self.assertEqual(rep_zero["owned_coupling"]["changed_in_waiting"]["signal"], [])
+        rendered_zero = "\n".join(grade.render(rep_zero, fp.inline_code, config=self.cfg))
+        self.assertIn(
+            "- Owned-file coupling (ungraded): 3 Collie-owned files import 6 upstream modules (0 changed in waiting Signal Desktop v8.40.1).",
+            rendered_zero,
+        )
+
+    def test_cli_flags_and_env_var_on_rebase_grade_and_pr_report(self):
+        self.git("checkout", "-b", "pr/cli-replay", self.fork_base)
+        self.write("ts/shared/util.ts", "export function helper() { return 777; }\nexport const line2 = 2;\n")
+        head = self.commit("conflict via cli")
+
+        stdout_grade = io.StringIO()
+        with patch("sys.stdout", stdout_grade):
+            grade.main(["--base", self.fork_base, "--head", head, "--json", "--waiting-upstream", f"signal=v8.40.0@{self.waiting_sha}"])
+        data = json.loads(stdout_grade.getvalue())
+        self.assertEqual(data["live_replay"]["signal"]["added_conflict_paths"], ["ts/shared/util.ts"])
+
+        stdout_fp = io.StringIO()
+        with patch.dict(os.environ, {grade.WAITING_UPSTREAM_ENV: f"signal=v8.40.0@{self.waiting_sha}"}), \
+             patch("sys.stdout", stdout_fp):
+            rc = fp.main(["pr-report", "--base", self.fork_base, "--head", head, "--markdown"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Waiting Signal Desktop v8.40.0: this PR adds 1 conflicting file (`ts/shared/util.ts`).", stdout_fp.getvalue())
+
+    def test_round2_cleanups_trailing_newline_and_lockfile_advice(self):
+        self.assertFalse(hasattr(fg_config, "LOCKFILE_ADVICE"))
+        fake_sha = "1234567890abcdef1234567890abcdef12345678"
+        with self.assertRaises(ValueError):
+            sync_vendor.render_vendor_section("0cwa/collie-release-engineering\n", fake_sha, {})
+        with self.assertRaises(ValueError):
+            sync_vendor.render_vendor_section("0cwa/collie-release-engineering", fake_sha + "\n", {})
+        with tempfile.TemporaryDirectory() as raw:
+            cfg_dir = Path(raw)
+            ci_dir = cfg_dir / "tooling" / "ci"
+            ci_dir.mkdir(parents=True)
+            cfg_path = ci_dir / "fork_grader.toml"
+            cfg_path.write_text(
+                SINGLE_CONFIG_TEMPLATE.format(fork_bases="", pins_block=""),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                sync_vendor.sync_vendor(
+                    cfg_dir,
+                    canonical_dir=GRADER_DIR,
+                    commit=fake_sha,
+                    source_repo="0cwa/collie-release-engineering\n",
+                )
+            cfg_path = cfg_dir / "fork_grader.toml"
+            cfg_path.write_text(
+                f'[vendor]\ncommit = "{fake_sha}\\n"\n[vendor.files]\n'
+                + "\n".join(f'"{name}" = "{"a" * 64}"' for name in sorted(verify_vendored.CANONICAL_FILES))
+                + "\n",
+                encoding="utf-8",
+            )
+            problems = verify_vendored.verify(cfg_path)
+            self.assertTrue(any("vendor.commit" in p for p in problems))
+
+            cfg_path.write_text(
+                f'[vendor]\ncommit = "{fake_sha}"\n[vendor.files]\n'
+                + "\n".join(
+                    f'"{name}" = "{"a" * 64}\\n"' if name == "rebase_grade.py" else f'"{name}" = "{"a" * 64}"'
+                    for name in sorted(verify_vendored.CANONICAL_FILES)
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            problems = verify_vendored.verify(cfg_path)
+            self.assertTrue(any("invalid sha256" in p for p in problems))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -125,3 +125,27 @@ Pass `--canonical-dir /path/to/collie-release-engineering/tools/fork-grader` to
 also confirm each vendored file matches a canonical checkout byte-for-byte.
 The verifier exits `0` when all hashes match and `1` on any missing file,
 symlink, invalid filename, or SHA-256 mismatch.
+
+## Waiting-upstream replay and owned-file coupling (advisory)
+
+Both `rebase_grade.py` and `fork_footprint.py pr-report` accept optional
+waiting-upstream commits to measure live merge conflicts added by a PR before
+an upstream release lands:
+
+```sh
+python3 tooling/ci/rebase_grade.py --base <base> --head <head> \
+  --waiting-upstream signal=v8.40.0@<sha>
+```
+
+The flag is repeatable and accepts `LINEAGE=REF@SHA` or `LINEAGE=SHA`. CI
+workflows can supply comma-separated entries via `FORK_GRADER_WAITING_UPSTREAM`
+(also read by `fork_footprint.py validate-run`). Missing commits or commits
+already reachable from the merge base fall back silently to `shadow-v1` alone.
+Errors during `git merge-tree --write-tree` degrade to `"status": "unavailable"`
+in the JSON report's `"live_replay"` object.
+
+For PRs that add or modify fork-owned runtime files (`.kt`, `.java`, `.kts`,
+`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.rs`), the grader
+also records an ungraded `"owned_coupling"` summary (`owned_files`,
+`upstream_modules`, `changed_in_waiting`) using static stdlib regexes against
+the upstream baseline trees. It never alters the `shadow-v1` grade.

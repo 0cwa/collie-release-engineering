@@ -27,8 +27,8 @@ CANONICAL_FILES = frozenset({
     "backtest_rebase_grade.py",
     "verify_vendored.py",
 })
-HEX_OID_RE = re.compile(r"^[0-9a-f]{40,64}$")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+HEX_OID_RE = re.compile(r"\A[0-9a-f]{40,64}\Z")
+SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 
 def sha256_file(path: Path) -> str:
@@ -68,7 +68,7 @@ def verify(
     if not isinstance(vendor, dict):
         return [f"missing [vendor] table in {config_path}"]
     commit = vendor.get("commit")
-    if not isinstance(commit, str) or not HEX_OID_RE.match(commit):
+    if not isinstance(commit, str) or not HEX_OID_RE.fullmatch(commit):
         problems.append(f"invalid vendor.commit in {config_path}: {commit!r}")
     files = vendor.get("files")
     if not isinstance(files, dict) or not files:
@@ -85,7 +85,7 @@ def verify(
         if not _valid_plain_filename(name):
             problems.append(f"invalid filename in [vendor.files]: {name!r}")
             continue
-        if not isinstance(expected, str) or not SHA256_RE.match(expected.lower()):
+        if not isinstance(expected, str) or not SHA256_RE.fullmatch(expected.lower()):
             problems.append(f"invalid sha256 for {name!r}: {expected!r}")
             continue
         expected_hex = expected.lower()
