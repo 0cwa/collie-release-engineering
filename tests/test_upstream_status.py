@@ -226,6 +226,150 @@ class UpstreamStatusTest(unittest.TestCase):
         self.assertEqual(data["sources"][0]["waiting"], 0)
         self.assertIn("error", data["sources"][1])
 
+    def _desktop_report(self, desktop_upstream, desktop_app):
+        self.setup_johan()
+        return status.collect(
+            self.registry(),
+            cache=self.dir / "cache",
+            checkouts={"desktop": desktop_app},
+            urls={"signal-desktop": str(desktop_upstream)},
+        )
+
+    def test_prerelease_version_ordering_and_final_release_precedence(self):
+        self.assertLess(
+            status.release_version("v8.39.3", prereleases=True),
+            status.release_version("v8.40.0-alpha.1", prereleases=True),
+        )
+        self.assertLess(
+            status.release_version("v8.40.0-alpha.1", prereleases=True),
+            status.release_version("v8.40.0-beta.4", prereleases=True),
+        )
+        self.assertLess(
+            status.release_version("v8.40.0-beta.2", prereleases=True),
+            status.release_version("v8.40.0-beta.10", prereleases=True),
+        )
+        self.assertLess(
+            status.release_version("v8.40.0-beta.4", prereleases=True),
+            status.release_version("v8.40.0-rc.1", prereleases=True),
+        )
+        self.assertLess(
+            status.release_version("v8.40.0-beta.4", prereleases=True),
+            status.release_version("v8.40.0", prereleases=True),
+        )
+        self.assertLess(
+            status.release_version("v8.40.0-rc.1", prereleases=True),
+            status.release_version("v8.40.0", prereleases=True),
+        )
+        self.assertIsNone(status.release_version("v8.40.0-adhoc.20250116.1", prereleases=True))
+        self.assertIsNone(status.release_version("v8.40.0-beta.4", prereleases=False))
+
+    def test_signal_desktop_selects_prereleases_in_semantic_order(self):
+        desktop = self.upstream("desktop")
+        collie_desktop = self.upstream("collie_desktop")
+        self.commit(collie_desktop, "collie.js", "init")
+
+        base = self.commit(desktop, "d.js", "8.39.3")
+        git(desktop, "tag", "v8.39.3")
+        git(collie_desktop, "fetch", "-q", "--no-tags", str(desktop), "+refs/*:refs/remotes/desktop/*")
+        git(collie_desktop, "merge", "-q", "--no-ff", "--allow-unrelated-histories", "-X", "theirs",
+            "-m", "Merge Signal Desktop v8.39.3\n\nSignal-Upstream: signalapp/Signal-Desktop v8.39.3", base)
+
+        self.commit(desktop, "d.js", "8.40.0-alpha.1")
+        git(desktop, "tag", "v8.40.0-alpha.1")
+        self.commit(desktop, "d.js", "8.40.0-beta.2")
+        git(desktop, "tag", "v8.40.0-beta.2")
+        self.commit(desktop, "d.js", "8.40.0-beta.10")
+        git(desktop, "tag", "v8.40.0-beta.10")
+        beta4_commit = self.commit(desktop, "d.js", "8.40.0-beta.4-out-of-order")
+        git(desktop, "tag", "v8.40.0-beta.4")
+        self.commit(desktop, "d.js", "adhoc")
+        git(desktop, "tag", "v8.41.0-adhoc.1")
+
+        report = self._desktop_report(desktop, collie_desktop)
+        desk = next(s for s in report["sources"] if s["id"] == "signal-desktop")
+        self.assertEqual(desk["candidate"]["name"], "v8.40.0-beta.10")
+        self.assertEqual(desk["newer_tags_included"], ["v8.40.0-alpha.1", "v8.40.0-beta.2", "v8.40.0-beta.4"])
+        self.assertEqual(desk["waiting"], 3)
+
+        # Adding v8.40.0-rc.1 and then final v8.40.0 advances past all betas.
+        self.commit(desktop, "d.js", "8.40.0-rc.1")
+        git(desktop, "tag", "v8.40.0-rc.1")
+        report_rc = self._desktop_report(desktop, collie_desktop)
+        desk_rc = next(s for s in report_rc["sources"] if s["id"] == "signal-desktop")
+        self.assertEqual(desk_rc["candidate"]["name"], "v8.40.0-rc.1")
+
+        final = self.commit(desktop, "d.js", "8.40.0")
+        git(desktop, "tag", "v8.40.0")
+        report_final = self._desktop_report(desktop, collie_desktop)
+        desk_final = next(s for s in report_final["sources"] if s["id"] == "signal-desktop")
+        self.assertEqual(desk_final["candidate"]["name"], "v8.40.0")
+        self.assertEqual(desk_final["candidate"]["commit"], final)
+        self.assertEqual(
+            desk_final["newer_tags_included"],
+            ["v8.40.0-alpha.1", "v8.40.0-beta.2", "v8.40.0-beta.4", "v8.40.0-beta.10", "v8.40.0-rc.1"],
+        )
+
+        # Also verify merged["name"] as a prerelease parses correctly for newer_tags_included.
+        git(collie_desktop, "fetch", "-q", "--no-tags", str(desktop), "+refs/*:refs/remotes/desktop/*")
+        git(collie_desktop, "merge", "-q", "--no-ff", "-X", "theirs",
+            "-m", "Merge Signal Desktop v8.40.0-beta.4\n\nSignal-Upstream: signalapp/Signal-Desktop v8.40.0-beta.4",
+            beta4_commit)
+        report_from_beta = self._desktop_report(desktop, collie_desktop)
+        desk_from_beta = next(s for s in report_from_beta["sources"] if s["id"] == "signal-desktop")
+        self.assertEqual(desk_from_beta["newer_tags_included"], ["v8.40.0-beta.10", "v8.40.0-rc.1"])
+
+    def test_source_without_prereleases_ignores_prerelease_tags(self):
+        old = self.commit(self.signal, "s.txt", "one")
+        git(self.signal, "tag", "v8.37.2")
+        self.merge_into_app(self.signal, "signalapp/Signal-Android v8.37.2", old)
+        self.commit(self.signal, "s.txt", "alpha")
+        git(self.signal, "tag", "v8.38.0-alpha.1")
+        self.commit(self.signal, "s.txt", "beta")
+        git(self.signal, "tag", "v8.38.0-beta.1")
+        self.commit(self.signal, "s.txt", "rc")
+        git(self.signal, "tag", "v8.38.0-rc.1")
+
+        signal = self.report()[0]["signal"]
+        self.assertEqual(signal["candidate"]["name"], "v8.37.2")
+        self.assertEqual(signal["waiting"], 0)
+        self.assertEqual(signal["newer_tags_included"], [])
+
+    def test_signal_desktop_app_ahead_of_prerelease_candidate_and_when_tagged(self):
+        desktop = self.upstream("desktop")
+        collie_desktop = self.upstream("collie_desktop")
+        self.commit(collie_desktop, "collie.js", "init")
+
+        beta4 = self.commit(desktop, "d.js", "8.40.0-beta.4")
+        git(desktop, "tag", "v8.40.0-beta.4")
+        alpha_ahead = self.commit(desktop, "d.js", "8.42.0-alpha.1")
+        git(collie_desktop, "fetch", "-q", "--no-tags", str(desktop), "+refs/*:refs/remotes/desktop/*")
+        git(collie_desktop, "merge", "-q", "--no-ff", "--allow-unrelated-histories", "-X", "theirs",
+            "-m", "Merge Signal Desktop alpha\n\nSignal-Upstream: signalapp/Signal-Desktop v8.42.0-alpha.1",
+            alpha_ahead)
+
+        # Before v8.42.0-alpha.1 is tagged upstream, candidate is v8.40.0-beta.4 and app is ahead.
+        report_ahead = self._desktop_report(desktop, collie_desktop)
+        desk_ahead = next(s for s in report_ahead["sources"] if s["id"] == "signal-desktop")
+        self.assertEqual(desk_ahead["candidate"]["name"], "v8.40.0-beta.4")
+        self.assertEqual(desk_ahead["candidate"]["commit"], beta4)
+        self.assertEqual(desk_ahead["waiting"], 0)
+        self.assertTrue(desk_ahead["app_ahead_of_candidate"])
+        self.assertEqual(desk_ahead["newer_tags_included"], [])
+        rendered_ahead = status.render(report_ahead)
+        self.assertIn("ahead of the candidate", rendered_ahead)
+        self.assertNotIn("rewritten", rendered_ahead)
+
+        # Once v8.42.0-alpha.1 itself is tagged upstream, it becomes the candidate and catches up.
+        git(desktop, "tag", "v8.42.0-alpha.1", alpha_ahead)
+        report_tagged = self._desktop_report(desktop, collie_desktop)
+        desk_tagged = next(s for s in report_tagged["sources"] if s["id"] == "signal-desktop")
+        self.assertEqual(desk_tagged["candidate"]["name"], "v8.42.0-alpha.1")
+        self.assertEqual(desk_tagged["candidate"]["commit"], alpha_ahead)
+        self.assertEqual(desk_tagged["waiting"], 0)
+        self.assertFalse(desk_tagged["app_ahead_of_candidate"])
+        self.assertTrue(desk_tagged["last_merged_is_ancestor"])
+        self.assertEqual(desk_tagged["newer_tags_included"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

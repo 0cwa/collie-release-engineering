@@ -78,6 +78,10 @@ class UpstreamSourcesTest(unittest.TestCase):
         self.assertEqual(self.source("molly")["depends_after"], "signal")
         self.assertEqual(self.source("signal-desktop")["app_repo"], "0cwa/Collie-Desktop")
         self.assertEqual(self.source("signal-desktop")["trailers"], ["Signal-Upstream", "Upstream"])
+        self.assertTrue(self.source("signal-desktop")["prereleases"])
+        for other in self.sources["sources"]:
+            if other["id"] != "signal-desktop":
+                self.assertNotIn("prereleases", other)
         self.assertEqual(self.source("offline-translator")["default_branch"], "master")
         self.assertEqual(self.source("offline-translator")["fork_base"], "210261853a5d8a35bbceb08e83591a53a1a03756")
         self.assertEqual(self.source("android-transcribe-app")["fork_base"], "2e1239814d187845d907996437c5879f6b594d86")
@@ -523,6 +527,28 @@ class UpstreamSourcesTest(unittest.TestCase):
         with self.assertRaisesRegex(registry.RegistryError, "only valid for upstream-merge"):
             self.validate()
         del johan["app_repo"]
+        self.assertEqual(self.validate(), (9, 2))
+
+    def test_prereleases_metadata_validation(self):
+        desktop = self.source("signal-desktop")
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+                desktop["prereleases"] = valid
+                self.assertEqual(self.validate(), (9, 2))
+        for invalid in (1, 0, "true", "false", None, [], {}):
+            with self.subTest(invalid=invalid):
+                desktop["prereleases"] = invalid
+                with self.assertRaisesRegex(registry.RegistryError, "prereleases must be a boolean"):
+                    self.validate()
+        desktop["prereleases"] = True
+
+        for non_merge_id in ("johanw666", "signal-foss"):
+            with self.subTest(non_merge=non_merge_id):
+                non_merge = self.source(non_merge_id)
+                non_merge["prereleases"] = True
+                with self.assertRaisesRegex(registry.RegistryError, "prereleases is only valid for upstream-merge"):
+                    self.validate()
+                del non_merge["prereleases"]
         self.assertEqual(self.validate(), (9, 2))
 
 

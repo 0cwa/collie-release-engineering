@@ -33,6 +33,8 @@ DEFAULT_APP = Path("~/Dev/collieim-android")
 DEFAULT_REVISION = "origin/main"
 MERGE_TOOL = "tooling/upstream/merge-upstream.py"
 SIGNAL_TAG = re.compile(r"v(\d+(?:\.\d+)*)\Z")
+SIGNAL_PRERELEASE_TAG = re.compile(r"v(\d+(?:\.\d+)*)(?:-(alpha|beta|rc)\.(\d+))?\Z")
+PRERELEASE_ORDER = {"alpha": 0, "beta": 1, "rc": 2}
 ANY_VERSION = re.compile(r"(\d+(?:\.\d+)*)")
 MOLLY_RELEASE = re.compile(r"molly-(\d+(?:\.\d+)*)\Z")
 CANONICAL_VERSION = re.compile(r'canonicalVersionName\s*=\s*"(\d+(?:\.\d+)*)"')
@@ -109,6 +111,20 @@ def git(*args, cwd=None, git_dir=None, check=True, text=True, offline=False):
 def version(text, pattern):
     match = pattern.search(text or "")
     return tuple(int(part) for part in match.group(1).split(".")) if match else None
+
+
+def release_version(text, prereleases=False):
+    """Parse a release tag name into a comparable version tuple."""
+    if not prereleases:
+        return version(text, SIGNAL_TAG)
+    match = SIGNAL_PRERELEASE_TAG.fullmatch(text or "")
+    if not match:
+        return None
+    base = tuple(int(part) for part in match.group(1).split("."))
+    kind, number = match.group(2), match.group(3)
+    if kind is None:
+        return (base, len(PRERELEASE_ORDER), 0)
+    return (base, PRERELEASE_ORDER[kind], int(number))
 
 
 def short(commit):
@@ -587,11 +603,19 @@ def _select_candidate(source, merged, url, context):
         return name, discovery, heads[discovery], extra
 
     tags = {name[len("refs/tags/"):]: commit for name, commit in remote_refs(url, discovery).items()}
-    releases = sorted(((version(name, SIGNAL_TAG), name) for name in tags if SIGNAL_TAG.fullmatch(name)))
+    prereleases = bool(source.get("prereleases"))
+    pattern = SIGNAL_PRERELEASE_TAG if prereleases else SIGNAL_TAG
+    releases = sorted(
+        (ver, name)
+        for name in tags
+        if pattern.fullmatch(name)
+        for ver in (release_version(name, prereleases=prereleases),)
+        if ver is not None
+    )
     if releases:
         name = releases[-1][1]
         ref, commit = f"refs/tags/{name}", tags[name]
-        merged_version = version(merged["name"], SIGNAL_TAG)
+        merged_version = release_version(merged["name"], prereleases=prereleases)
         extra["newer_tags_included"] = [
             tag for number, tag in releases
             if merged_version and merged_version < number and tag != name
