@@ -36,7 +36,6 @@ DEFAULT_DECISION_REGEX = r"\b(?:if|when|switch|for|while|catch|match)\s*[({]|\bc
 DEFAULT_TEST_REGEX = r"(?:^|/)(?:test|tests|__tests__|androidTest|testFixtures)/|[._]test\.|\.stories\."
 DEFAULT_SECURITY_REGEX = ""
 NEVER_MATCH_RE = re.compile(r"(?!x)x")
-LOCKFILE_ADVICE = "regenerate, don't hand-merge."
 NON_CODE_ADVICE = "keep fork text in one block; don't extract code."
 
 

@@ -31,8 +31,8 @@ CANONICAL_FILES = (
     "backtest_rebase_grade.py",
     "verify_vendored.py",
 )
-HEX_OID_RE = re.compile(r"^[0-9a-f]{40,64}$")
-REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+HEX_OID_RE = re.compile(r"\A[0-9a-f]{40,64}\Z")
+REPO_RE = re.compile(r"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 
 
 def sha256_file(path: Path) -> str:
@@ -46,7 +46,7 @@ def sha256_file(path: Path) -> str:
 def resolve_canonical_commit(canonical_dir: Path, explicit: str | None) -> str:
     if explicit:
         commit = explicit.strip().lower()
-        if not HEX_OID_RE.match(commit):
+        if not HEX_OID_RE.fullmatch(commit):
             raise ValueError(f"--commit must be a 40-64 hex commit SHA, got {explicit!r}")
         return commit
     commit = subprocess.check_output(
@@ -54,15 +54,15 @@ def resolve_canonical_commit(canonical_dir: Path, explicit: str | None) -> str:
         text=True,
         stderr=subprocess.PIPE,
     ).strip().lower()
-    if not HEX_OID_RE.match(commit):
+    if not HEX_OID_RE.fullmatch(commit):
         raise ValueError(f"unexpected commit SHA from git rev-parse HEAD: {commit!r}")
     return commit
 
 
 def render_vendor_section(source_repo: str, commit: str, hashes: dict[str, str]) -> str:
-    if not REPO_RE.match(source_repo):
+    if not REPO_RE.fullmatch(source_repo):
         raise ValueError(f"--source-repo must be 'owner/repo', got {source_repo!r}")
-    if not HEX_OID_RE.match(commit):
+    if not HEX_OID_RE.fullmatch(commit):
         raise ValueError(f"--commit must be a 40-64 hex commit SHA, got {commit!r}")
     lines = [
         "[vendor]",
@@ -167,7 +167,7 @@ def sync_vendor(
         raise ValueError(f"refusing symlink config: {config_path}")
     if not config_path.is_file():
         raise FileNotFoundError(f"missing downstream config: {config_path}")
-    if not REPO_RE.match(source_repo):
+    if not REPO_RE.fullmatch(source_repo):
         raise ValueError(f"--source-repo must be 'owner/repo', got {source_repo!r}")
 
     resolved_commit = resolve_canonical_commit(canon, commit)

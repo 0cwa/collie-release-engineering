@@ -7,8 +7,11 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
+import posixpath
 import re
+import subprocess
 import sys
 import traceback
 
@@ -24,6 +27,29 @@ RUBRIC = "shadow-v1"
 OUTCOMES_PATH = Path(__file__).with_name("rebase_outcomes.json")
 MIN_TRACK_RECORD = 10
 MAX_DRIVERS = 5
+MAX_LISTED_PATHS = 5
+WAITING_UPSTREAM_ENV = "FORK_GRADER_WAITING_UPSTREAM"
+WAITING_LINEAGE_RE = re.compile(r"\A[a-z][a-z0-9_-]*\Z")
+WAITING_SHA_RE = re.compile(r"\A[0-9a-fA-F]{4,64}\Z")
+JVM_SUFFIXES = (".kt", ".java", ".kts")
+JS_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+JS_RESOLVE_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".d.ts")
+JS_INDEX_EXTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+JS_TO_TS_MAP = {".js": (".ts", ".tsx"), ".jsx": (".tsx", ".ts"), ".mjs": (".mts",), ".cjs": (".cts",)}
+RUST_SUFFIXES = (".rs",)
+KOTLIN_JAVA_IMPORT_RE = re.compile(
+    r"^[ \t]*import[ \t]+(?:static[ \t]+)?([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:\.\*)?)",
+    re.M,
+)
+JS_FROM_RE = re.compile(
+    r"""^[ \t]*(?:import|export)\s+(?:type\s+)?(?:[^{};'"]|\{[^{}]*\})*?\bfrom\s+['"]([^'"\r\n]+)['"]""",
+    re.M,
+)
+JS_SIDE_EFFECT_IMPORT_RE = re.compile(r"""^[ \t]*import\s+['"]([^'"\r\n]+)['"]""", re.M)
+JS_REQUIRE_RE = re.compile(r"""\brequire\(\s*['"]([^'"\r\n]+)['"]\s*\)""")
+JS_DYNAMIC_IMPORT_RE = re.compile(r"""\bimport\(\s*['"]([^'"\r\n]+)['"]\s*\)""")
+RUST_CRATE_RE = re.compile(r"\bcrate::([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)")
+RUST_CRATE_BRACE_RE = re.compile(r"\bcrate::\{([^{}]+)\}")
 UNAVAILABLE = "Grade unavailable; see the log for the cause"
 SHALLOW = (
     "Shallow history; fetch the full history first: "
@@ -105,7 +131,426 @@ def grade_rows(rows, owned_runtime=0, generated=0, config=None):
     }
 
 
-def analyze(fp, base, head, cache=None, config=None):
+def parse_waiting_upstreams(
+    entries: list[str] | tuple[str, ...] | None = None,
+    env_value: str | None = None,
+) -> dict[str, tuple[str, str]]:
+    """Parse ``LINEAGE=REF@SHA`` or ``LINEAGE=SHA`` entries from env and CLI flags."""
+    result: dict[str, tuple[str, str]] = {}
+    tokens: list[str] = []
+    if env_value:
+        tokens.extend(part.strip() for part in env_value.split(",") if part.strip())
+    if entries:
+        tokens.extend(part.strip() for part in entries if part and part.strip())
+    for token in tokens:
+        if "=" not in token:
+            raise ValueError(f"invalid waiting upstream entry {token!r}; expected LINEAGE=REF@SHA or LINEAGE=SHA")
+        lineage, spec = token.split("=", 1)
+        lineage, spec = lineage.strip(), spec.strip()
+        if not WAITING_LINEAGE_RE.fullmatch(lineage):
+            raise ValueError(f"invalid waiting upstream lineage {lineage!r} in {token!r}")
+        if "@" in spec:
+            ref_label, sha = spec.rsplit("@", 1)
+            ref_label, sha = ref_label.strip(), sha.strip()
+        else:
+            ref_label, sha = "", spec
+        if not WAITING_SHA_RE.fullmatch(sha):
+            raise ValueError(f"invalid waiting upstream commit SHA {sha!r} in {token!r}")
+        sha = sha.lower()
+        if not ref_label:
+            ref_label = sha[:12]
+        result[lineage] = (ref_label, sha)
+    return result
+
+
+def merge_tree_conflicts(repo, base: str, upstream: str) -> tuple[str, set[str]]:
+    """Run ``git merge-tree --write-tree`` and return ``(tree_oid, conflict_paths)``."""
+    result = subprocess.run(
+        [
+            "git", f"--attr-source={base}", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+            "-c", "merge.conflictStyle=merge", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+            base, upstream,
+        ],
+        cwd=repo,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode not in (0, 1):
+        raise ValueError("merge-tree did not produce a valid replay")
+    fields = result.stdout.split(b"\0")
+    if not fields or not re.fullmatch(rb"[0-9a-f]{40,64}", fields[0]):
+        raise ValueError("merge-tree output missing result tree")
+    suffix_re = re.compile(rf"~(?:{re.escape(base)}|{re.escape(upstream)})$")
+    paths = {
+        suffix_re.sub("", p.decode("utf-8", errors="surrogateescape"))
+        for p in fields[1:] if p
+    }
+    if bool(paths) != (result.returncode == 1):
+        raise ValueError("merge-tree conflict status disagrees with paths")
+    return fields[0].decode("ascii"), paths
+
+
+def parse_conflict_regions(data: bytes) -> Counter | None:
+    if b"\0" in data:
+        return None
+    regions = []
+    current = None
+    marker_width = None
+    separator = False
+    for line in data.splitlines(keepends=True):
+        opening = re.match(rb"^(<{7,}) ", line)
+        closing = re.match(rb"^(>{7,}) ", line)
+        if opening:
+            if current is not None:
+                return None
+            current, marker_width, separator = [], len(opening[1]), False
+        elif closing:
+            if current is None or len(closing[1]) != marker_width or not separator:
+                return None
+            regions.append(b"".join(current))
+            current = None
+        elif current is not None:
+            if line.rstrip(b"\r\n") == b"=" * marker_width:
+                if separator:
+                    return None
+                separator = True
+            current.append(line)
+    return Counter(regions) if regions and current is None else None
+
+
+def batch_conflict_regions(repo, tree: str, paths) -> dict[str, Counter | None]:
+    """Read the requested blobs in one Git invocation (NUL-safe paths/headers)."""
+    names = sorted(paths)
+    if not names:
+        return {}
+    queries = b"".join(tree.encode("ascii") + b":" + p.encode("utf-8", "surrogateescape") + b"\0" for p in names)
+    proc = subprocess.run(
+        ["git", "cat-file", "--batch", "-Z"],
+        cwd=repo,
+        input=queries,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    data, pos, result = proc.stdout, 0, {}
+    for path in names:
+        end = data.index(b"\0", pos)
+        header = data[pos:end]
+        pos = end + 1
+        if header.endswith(b" missing"):
+            result[path] = None
+            continue
+        match = re.fullmatch(rb"[0-9a-f]{40,64} (\w+) (\d+)", header)
+        if not match:
+            raise ValueError("Malformed cat-file batch header")
+        size = int(match[2])
+        end = pos + size
+        if end >= len(data) or data[end] != 0:
+            raise ValueError("Malformed cat-file batch body")
+        result[path] = parse_conflict_regions(data[pos:end]) if match[1] == b"blob" else None
+        pos = end + 1
+    if pos != len(data):
+        raise ValueError("Unexpected trailing cat-file batch records")
+    return result
+
+
+def region_lines(regions: Counter) -> int:
+    """Count region-body lines, excluding the separator; not elapsed labor."""
+    return sum(max(0, len(body.splitlines()) - 1) * count for body, count in regions.items())
+
+
+def conflict_magnitude(fp, before_tree: str, after_tree: str, before: set[str], after: set[str]) -> dict:
+    """Compare every conflicted path, including indirect/shared paths."""
+    rows = []
+    left_entries, right_entries = (
+        tree_entries(fp, t) if before & after else {}
+        for t in (before_tree, after_tree)
+    )
+    left_regions = batch_conflict_regions(fp.REPO, before_tree, before)
+    right_regions = batch_conflict_regions(fp.REPO, after_tree, after)
+    for path in sorted(before | after):
+        left = left_regions[path] if path in before else Counter()
+        right = right_regions[path] if path in after else Counter()
+        classification = "new_path" if path not in before else "removed_path" if path not in after else "shared_path"
+        row = {
+            "path": path,
+            "classification": classification,
+            "before_regions": None if left is None else sum(left.values()),
+            "after_regions": None if right is None else sum(right.values()),
+        }
+        entry = left_entries.get(path)
+        if classification == "shared_path" and entry and entry == right_entries.get(path):
+            row.update(added_bodies=0, removed_bodies=0, added_body_lines=0, removed_body_lines=0, outcome="unchanged")
+        elif left is None or right is None:
+            row.update(
+                added_bodies=None,
+                removed_bodies=None,
+                added_body_lines=None,
+                removed_body_lines=None,
+                outcome="unknown",
+            )
+        else:
+            added, removed = right - left, left - right
+            row.update(
+                added_bodies=sum(added.values()),
+                removed_bodies=sum(removed.values()),
+                added_body_lines=region_lines(added),
+                removed_body_lines=region_lines(removed),
+                outcome="changed" if added or removed else "unchanged",
+            )
+        rows.append(row)
+    known = [r for r in rows if r["outcome"] != "unknown"]
+    measured = [r for r in known if r["before_regions"] is not None]
+    totals = {
+        field: sum(r[field] for r in measured)
+        for field in ("before_regions", "after_regions", "added_bodies", "removed_bodies", "added_body_lines", "removed_body_lines")
+    }
+    totals.update(
+        new_paths=len(after - before),
+        removed_paths=len(before - after),
+        shared_paths=len(before & after),
+        shared_more_regions=sum(r["classification"] == "shared_path" and r["after_regions"] > r["before_regions"] for r in measured),
+        shared_fewer_regions=sum(r["classification"] == "shared_path" and r["after_regions"] < r["before_regions"] for r in measured),
+        shared_changed_same_count=sum(
+            r["classification"] == "shared_path" and r["outcome"] == "changed" and r["before_regions"] == r["after_regions"]
+            for r in measured
+        ),
+        unknown_paths=sum(r["outcome"] == "unknown" for r in rows),
+        measured_paths=len(known),
+    )
+    return {"totals": totals, "paths": rows}
+
+
+def _resolve_waiting_upstreams(fp, origin: str, waiting_upstreams) -> dict[str, tuple[str, str]]:
+    """Keep only locally reachable waiting commits that are not already in ``origin``."""
+    resolved: dict[str, tuple[str, str]] = {}
+    if not waiting_upstreams:
+        return resolved
+    for kind, entry in waiting_upstreams.items():
+        if not entry or len(entry) != 2:
+            continue
+        ref_label, raw_sha = entry
+        try:
+            sha = fp.resolve(raw_sha)
+        except Exception:
+            continue
+        try:
+            if baselines.is_ancestor(fp, sha, origin):
+                continue
+        except Exception:
+            continue
+        resolved[kind] = (ref_label or sha[:12], sha)
+    return resolved
+
+
+def run_live_replay(fp, origin: str, head: str, waiting: dict[str, tuple[str, str]]) -> dict[str, dict]:
+    """Compare ``origin`` (merge-base) vs ``head`` merged with each waiting upstream commit."""
+    results: dict[str, dict] = {}
+    for kind, (ref_label, sha) in waiting.items():
+        try:
+            origin_tree, origin_conflicts = merge_tree_conflicts(fp.REPO, origin, sha)
+            head_tree, head_conflicts = merge_tree_conflicts(fp.REPO, head, sha)
+            added_paths = sorted(head_conflicts - origin_conflicts)
+            magnitude = conflict_magnitude(fp, origin_tree, head_tree, origin_conflicts, head_conflicts)
+            results[kind] = {
+                "ref": ref_label,
+                "commit": sha,
+                "added_conflict_paths": added_paths,
+                "base_conflict_count": len(origin_conflicts),
+                "head_conflict_count": len(head_conflicts),
+                "added_conflict_lines": int(magnitude["totals"]["added_body_lines"]),
+                "status": "ok",
+            }
+        except Exception as error:
+            log_failure(error)
+            results[kind] = {
+                "ref": ref_label,
+                "commit": sha,
+                "added_conflict_paths": [],
+                "base_conflict_count": 0,
+                "head_conflict_count": 0,
+                "added_conflict_lines": 0,
+                "status": "unavailable",
+            }
+    return results
+
+
+def _build_jvm_indexes(all_paths: set[str]):
+    by_basename: dict[str, list[tuple[str, str]]] = {}
+    by_dirname: dict[str, list[tuple[str, str]]] = {}
+    for p in all_paths:
+        if not p.lower().endswith(JVM_SUFFIXES):
+            continue
+        stem = p.rsplit(".", 1)[0]
+        dirname, _, base = stem.rpartition("/")
+        by_basename.setdefault(base, []).append((p, stem))
+        if dirname:
+            by_dirname.setdefault(dirname.rpartition("/")[2], []).append((p, dirname))
+    return by_basename, by_dirname
+
+
+def _match_jvm_imports(text: str, by_basename, by_dirname) -> set[str]:
+    matched: set[str] = set()
+    for raw in KOTLIN_JAVA_IMPORT_RE.findall(text):
+        wildcard = raw.endswith(".*")
+        symbol = raw[:-2] if wildcard else raw
+        parts = symbol.split(".")
+        if len(parts) < 2:
+            continue
+        if wildcard:
+            pkg_path = "/".join(parts)
+            tail = "/" + pkg_path
+            for p, dirname in by_dirname.get(parts[-1], ()):
+                if dirname == pkg_path or dirname.endswith(tail):
+                    matched.add(p)
+            for p, stem in by_basename.get(parts[-1], ()):
+                if stem == pkg_path or stem.endswith(tail):
+                    matched.add(p)
+            continue
+        # Walk up nested/static member segments while keeping at least 2 path segments.
+        for length in range(len(parts), 1, -1):
+            candidate = "/".join(parts[:length])
+            tail = "/" + candidate
+            hits = [
+                p for p, stem in by_basename.get(parts[length - 1], ())
+                if stem == candidate or stem.endswith(tail)
+            ]
+            if hits:
+                matched.update(hits)
+                break
+    return matched
+
+
+def _resolve_js_specifier(spec: str, importer_path: str, all_paths: set[str]) -> str | None:
+    cleaned = spec.split("?", 1)[0].split("#", 1)[0].strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith(("./", "../")):
+        base_cand = posixpath.normpath(posixpath.join(posixpath.dirname(importer_path), cleaned))
+    elif cleaned.startswith(("ts/", "app/")):
+        base_cand = posixpath.normpath(cleaned)
+    elif cleaned.startswith("/"):
+        base_cand = posixpath.normpath(cleaned.lstrip("/"))
+    else:
+        return None
+    if base_cand == ".." or base_cand.startswith("../"):
+        return None
+    candidates = [base_cand]
+    stem, ext = posixpath.splitext(base_cand)
+    for alt_ext in JS_TO_TS_MAP.get(ext.lower(), ()):
+        candidates.append(stem + alt_ext)
+    candidates.extend(base_cand + suffix for suffix in JS_RESOLVE_EXTS)
+    candidates.extend(base_cand + "/index" + suffix for suffix in JS_INDEX_EXTS)
+    for cand in candidates:
+        if cand in all_paths:
+            return cand
+    return None
+
+
+def _match_js_imports(text: str, importer_path: str, all_paths: set[str]) -> set[str]:
+    matched: set[str] = set()
+    specs = (
+        JS_FROM_RE.findall(text)
+        + JS_SIDE_EFFECT_IMPORT_RE.findall(text)
+        + JS_REQUIRE_RE.findall(text)
+        + JS_DYNAMIC_IMPORT_RE.findall(text)
+    )
+    for spec in specs:
+        target = _resolve_js_specifier(spec, importer_path, all_paths)
+        if target is not None:
+            matched.add(target)
+    return matched
+
+
+def _rust_src_root(path: str) -> str | None:
+    marker = "/src/"
+    idx = path.rfind(marker)
+    if idx != -1:
+        return path[: idx + len("/src")]
+    if path.startswith("src/"):
+        return "src"
+    return None
+
+
+def _match_rust_imports(text: str, importer_path: str, all_paths: set[str]) -> set[str]:
+    src_root = _rust_src_root(importer_path)
+    if src_root is None:
+        return set()
+    exprs = list(RUST_CRATE_RE.findall(text))
+    for body in RUST_CRATE_BRACE_RE.findall(text):
+        for item in body.split(","):
+            match = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", item.strip())
+            if match and match[1] != "self":
+                exprs.append(match[1])
+    matched: set[str] = set()
+    for expr in exprs:
+        parts = expr.split("::")
+        for length in range(len(parts), 0, -1):
+            rel = "/".join(parts[:length])
+            file_cand = f"{src_root}/{rel}.rs"
+            mod_cand = f"{src_root}/{rel}/mod.rs"
+            if file_cand in all_paths:
+                matched.add(file_cand)
+                break
+            if mod_cand in all_paths:
+                matched.add(mod_cand)
+                break
+    return matched
+
+
+def analyze_owned_coupling(
+    fp,
+    head: str,
+    owned_paths: list[str],
+    all_paths: set[str],
+    refs: dict[str, str],
+    waiting: dict[str, tuple[str, str]],
+) -> dict:
+    """Advisory static import coupling from fork-owned runtime files into upstream modules."""
+    if not owned_paths or not all_paths:
+        return {"owned_files": len(owned_paths), "upstream_modules": [], "changed_in_waiting": {}}
+    jvm_index = None
+    upstream_modules: set[str] = set()
+    for path in owned_paths:
+        low = path.lower()
+        if not low.endswith(JVM_SUFFIXES + JS_SUFFIXES + RUST_SUFFIXES):
+            continue
+        try:
+            raw = fp.git("show", f"{head}:{path}")
+        except subprocess.CalledProcessError:
+            continue
+        if b"\0" in raw:
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        if low.endswith(JVM_SUFFIXES):
+            if jvm_index is None:
+                jvm_index = _build_jvm_indexes(all_paths)
+            upstream_modules.update(_match_jvm_imports(text, *jvm_index))
+        elif low.endswith(JS_SUFFIXES):
+            upstream_modules.update(_match_js_imports(text, path, all_paths))
+        elif low.endswith(RUST_SUFFIXES):
+            upstream_modules.update(_match_rust_imports(text, path, all_paths))
+    modules_sorted = sorted(upstream_modules)
+    changed_in_waiting: dict[str, list[str]] = {}
+    if waiting:
+        module_set = set(modules_sorted)
+        for kind, (_ref_label, sha) in waiting.items():
+            baseline_sha = refs.get(kind)
+            if not baseline_sha:
+                continue
+            try:
+                changed_paths = set(fp.paths_between(baseline_sha, sha))
+                changed_in_waiting[kind] = sorted(module_set & changed_paths)
+            except Exception as error:
+                log_failure(error)
+    return {
+        "owned_files": len(owned_paths),
+        "upstream_modules": modules_sorted,
+        "changed_in_waiting": changed_in_waiting,
+    }
+
+
+def analyze(fp, base, head, cache=None, config=None, waiting_upstreams=None):
     """Use immutable history at the PR's origin, not the PR's own claims.
 
     ``fp`` supplies trusted footprint Git helpers. ``cache`` is scoped to a
@@ -192,13 +637,15 @@ def analyze(fp, base, head, cache=None, config=None):
     edits = {}
     rows_by_kind = {}
     generated = sum(cfg.is_generated(p) for p in changed)
-    owned_runtime = sum(
-        p not in all_paths
+    owned_runtime_paths = [
+        p for p in changed
+        if p not in all_paths
         and not cfg.is_fork_owned(p)
         and not cfg.is_test_path(p)
         and cfg.is_runtime_path(p)
-        for p in changed
-    )
+    ]
+    owned_runtime = len(owned_runtime_paths)
+    owned_existing_paths = [p for p in owned_runtime_paths if p in after]
 
     for kind, ref in refs.items():
         churn = cached(("churn", ref), lambda r=ref: hot.upstream_churn(r, cfg.hotspot.days))
@@ -302,7 +749,11 @@ def analyze(fp, base, head, cache=None, config=None):
             "observed_grade": total["grade"],
             "reason": reason,
         }
-    return {
+    active_waiting = _resolve_waiting_upstreams(fp, origin, waiting_upstreams)
+    live_replay = run_live_replay(fp, origin, head, active_waiting) if active_waiting else {}
+    owned_coupling = analyze_owned_coupling(fp, head, owned_existing_paths, all_paths, refs, active_waiting)
+
+    result = {
         **total,
         "baseline_evidence": evidence,
         "evidence_status": evidence_status,
@@ -315,11 +766,15 @@ def analyze(fp, base, head, cache=None, config=None):
         "upstreams": refs,
         "debt": debt,
         "owned_runtime": owned_runtime,
+        "owned_coupling": owned_coupling,
         "rows": rows_by_kind,
         "drivers": drivers,
         "confidence": "low" if notes else "moderate",
         "confidence_notes": notes,
     }
+    if live_replay:
+        result["live_replay"] = live_replay
+    return result
 
 
 def divergence_hunks(fp, upstream, revision, path, attr_source):
@@ -513,6 +968,80 @@ def release(report, kind):
     return f" {ref}" if re.fullmatch(r"[\w.-]{1,40}", ref) else ""
 
 
+def _safe_ref_label(ref: str, commit: str = "") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._/@-]", "", ref or "")[:64]
+    return cleaned or commit[:12]
+
+
+def _format_path_list(paths: list[str], fmt_path, limit: int = MAX_LISTED_PATHS) -> str:
+    shown = [fmt_path(p) for p in paths[:limit]]
+    extra = len(paths) - limit
+    if extra > 0:
+        return ", ".join(shown) + f" and {extra} more"
+    return ", ".join(shown)
+
+
+def live_replay_lines(report, inline_code=None, config=None) -> list[str]:
+    replay = report.get("live_replay") or {}
+    if not replay:
+        return []
+    cfg = get_config(config)
+    names = report.get("lineage_names", {k: lineage_label(cfg, k) for k in cfg.lineage_keys})
+    fmt_path = inline_code if inline_code is not None else (lambda p: f"`{p}`")
+    lines = []
+    for kind, entry in replay.items():
+        label = names.get(kind, kind.capitalize())
+        ref = _safe_ref_label(entry.get("ref", ""), entry.get("commit", ""))
+        status = entry.get("status", "ok")
+        if status != "ok":
+            lines.append(f"- Waiting {label} {ref}: live conflict replay unavailable.")
+            continue
+        added_paths = entry.get("added_conflict_paths") or []
+        added_lines = int(entry.get("added_conflict_lines") or 0)
+        if added_paths:
+            listing = _format_path_list(added_paths, fmt_path)
+            lines.append(f"- Waiting {label} {ref}: this PR adds {plural(len(added_paths), 'conflicting file')} ({listing}).")
+        elif added_lines > 0:
+            lines.append(f"- Waiting {label} {ref}: this PR adds {plural(added_lines, 'conflict line')} in already-conflicting file(s).")
+        else:
+            lines.append(f"- Waiting {label} {ref}: 0 added conflicts measured.")
+    return lines
+
+
+def owned_coupling_lines(report, inline_code=None, config=None) -> list[str]:
+    coupling = report.get("owned_coupling") or {}
+    modules = coupling.get("upstream_modules") or []
+    if not modules:
+        return []
+    cfg = get_config(config)
+    names = report.get("lineage_names", {k: lineage_label(cfg, k) for k in cfg.lineage_keys})
+    fmt_path = inline_code if inline_code is not None else (lambda p: f"`{p}`")
+    owned_files = int(coupling.get("owned_files") or 0)
+    prefix = (
+        f"- Owned-file coupling (ungraded): {plural(owned_files, f'{cfg.fork_owned_label} file')} "
+        f"import{'s' if owned_files == 1 else ''} {plural(len(modules), 'upstream module')}"
+    )
+    changed_map = coupling.get("changed_in_waiting") or {}
+    if not changed_map:
+        return [prefix + "."]
+    replay = report.get("live_replay") or {}
+    parts = []
+    any_changed = False
+    for kind, changed_paths in changed_map.items():
+        label = names.get(kind, kind.capitalize())
+        ref = _safe_ref_label(replay.get(kind, {}).get("ref", ""), replay.get(kind, {}).get("commit", ""))
+        target = f"waiting {label} {ref}".rstrip()
+        if changed_paths:
+            any_changed = True
+            listing = _format_path_list(changed_paths, fmt_path)
+            parts.append(f"{len(changed_paths)} of them changed in {target} ({listing})")
+        else:
+            parts.append(f"0 changed in {target}")
+    if len(parts) == 1:
+        return [f"{prefix}, {parts[0]}." if any_changed else f"{prefix} ({parts[0]})."]
+    return [f"{prefix}; {'; '.join(parts)}."]
+
+
 def render(report, inline_code=None, config=None):
     if report["grade"] == "?" and "estimated_grade" not in report:
         return ["## Rebase burden: ? (advisory)", "", report["reason"] + ".", ""]
@@ -559,6 +1088,8 @@ def render(report, inline_code=None, config=None):
         for kind, d in report["debt"].items()
         if d["before"] or d["after"]
     ]
+    lines += live_replay_lines(report, inline_code=inline_code, config=cfg)
+    lines += owned_coupling_lines(report, inline_code=inline_code, config=cfg)
     lines.append(f"- Confidence: {report['confidence']}" + "".join(f"; {note}" for note in report["confidence_notes"]) + ".")
     lines += ["", "This compares text only. A clean merge can still break behavior, and no grade replaces a required check.", ""]
     if inline_code is not None and report["drivers"]:
@@ -566,9 +1097,9 @@ def render(report, inline_code=None, config=None):
     return lines
 
 
-def safe_analyze(fp, base, head, config=None):
+def safe_analyze(fp, base, head, config=None, waiting_upstreams=None):
     try:
-        return analyze(fp, base, head, config=config)
+        return analyze(fp, base, head, config=config, waiting_upstreams=waiting_upstreams)
     except Exception as error:
         log_failure(error)
         return {"grade": "?", "reason": UNAVAILABLE, "base": base, "head": head}
@@ -582,10 +1113,14 @@ def log_failure(error):
         print(f"stderr: {error.stderr!r}", file=sys.stderr)
 
 
-def report_lines(fp, base, head, config=None):
+def report_lines(fp, base, head, config=None, waiting_upstreams=None):
     """Render the advisory grade; a grader fault must never lose the surrounding report."""
     try:
-        return render(safe_analyze(fp, base, head, config=config), fp.inline_code, config=config)
+        return render(
+            safe_analyze(fp, base, head, config=config, waiting_upstreams=waiting_upstreams),
+            fp.inline_code,
+            config=config,
+        )
     except Exception as error:
         log_failure(error)
         return render({"grade": "?", "reason": UNAVAILABLE})
@@ -598,11 +1133,22 @@ def main(argv=None):
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--waiting-upstream",
+        action="append",
+        default=[],
+        metavar="LINEAGE=REF@SHA",
+        help=f"Optional waiting upstream commit for live conflict replay (also ${WAITING_UPSTREAM_ENV})",
+    )
     args = parser.parse_args(argv)
+    try:
+        waiting = parse_waiting_upstreams(args.waiting_upstream, os.environ.get(WAITING_UPSTREAM_ENV))
+    except ValueError as error:
+        parser.error(str(error))
     if args.json:
-        print(json.dumps(safe_analyze(fp, args.base, args.head), ensure_ascii=True))
+        print(json.dumps(safe_analyze(fp, args.base, args.head, waiting_upstreams=waiting), ensure_ascii=True))
     else:
-        print("\n".join(report_lines(fp, args.base, args.head)))
+        print("\n".join(report_lines(fp, args.base, args.head, waiting_upstreams=waiting)))
 
 
 if __name__ == "__main__":
