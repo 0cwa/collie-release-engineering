@@ -22,7 +22,13 @@ class FeedCoexistenceTests(unittest.TestCase):
         current = {'version_code': 42, 'version_name': '0.3.0', 'sha256': 'b' * 64}
         feed.verify_collieglot_transition(old, 42, '0.3.0', 'b' * 64, 'collieglot-v0.3.0')
         feed.verify_collieglot_transition(current, 42, '0.3.0', 'b' * 64, 'collieglot-v0.3.0')
+        revised = {'version_code': 43, 'version_name': '0.9.0-1', 'sha256': 'c' * 64}
+        feed.verify_collieglot_transition(current, 43, '0.9.0-1', 'c' * 64, 'collieglot-v0.9.0-1')
+        feed.verify_collieglot_transition(revised, 43, '0.9.0-1', 'c' * 64, 'collieglot-v0.9.0-1')
         for previous, code, version, digest, tag in (
+            (revised, 42, '0.9.0-1', 'c' * 64, 'collieglot-v0.9.0-1'),
+            (revised, 43, '0.9.0-1', 'd' * 64, 'collieglot-v0.9.0-1'),
+            (current, 43, '0.9.0-1', 'c' * 64, 'collieglot-v0.9.0'),
             (current, 42, '0.3.0', 'c' * 64, 'collieglot-v0.3.0'),
             (current, 32, '0.2.0', 'a' * 64, 'collieglot-v0.2.0'),
             ({**current, 'version_code': 43}, 42, '0.3.0', 'b' * 64, 'collieglot-v0.3.0'),
