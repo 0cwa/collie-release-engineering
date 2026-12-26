@@ -28,6 +28,16 @@ def make_release(version='0.3.0', digest='b' * 64, *, release_id=7, draft=False,
 
 
 class CollieglotInputsTest(unittest.TestCase):
+    def test_numeric_release_revision_preserves_version_and_asset_name(self):
+        release = subject.parse_release(make_release('0.9.0-1'))
+        self.assertEqual(release['version'], '0.9.0-1')
+        self.assertEqual(release['asset_name'], 'Collieglot-v0.9.0-1-arm64-v8a.apk')
+        for tag in ('collieglot-v0.9.0-', 'collieglot-v0.9.0-1-2',
+                    'collieglot-v0.9.0-1rc1', 'collieglot-v0.9.0-rc1',
+                    'collieglot-v0.9.0-1\n', 'collieglot-v0.9.0.1'):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                subject.asset_name(tag)
+
     def test_rejects_draft_prerelease_and_non_full_tags(self):
         for bad in (
             make_release(draft=True),
@@ -41,8 +51,8 @@ class CollieglotInputsTest(unittest.TestCase):
 
     def test_signer_and_version_must_match_published_release(self):
         commit, digest = 'a' * 40, 'b' * 64
-        release = make_release('0.3.0', digest)
-        ref = {'ref': 'refs/tags/collieglot-v0.3.0', 'object': {'sha': commit, 'type': 'commit'}}
+        release = make_release('0.9.0-1', digest)
+        ref = {'ref': 'refs/tags/collieglot-v0.9.0-1', 'object': {'sha': commit, 'type': 'commit'}}
         def api(endpoint):
             return ref if '/git/ref/' in endpoint else release
         def download(url, apk, size, sha, **kwargs):
@@ -50,7 +60,7 @@ class CollieglotInputsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(subject.inputs, 'apk_identity', return_value={
-                'package': channels.COLLIEGLOT.package, 'version_code': 42, 'version_name': '0.3.0',
+                'package': channels.COLLIEGLOT.package, 'version_code': 42, 'version_name': '0.9.0-1',
                 'apk_certificate_sha256': 'wrong'}):
                 with self.assertRaisesRegex(ValueError, 'package, version or signer'):
                     subject.stage(root/'app.apk', root/'listing', root, api=api, download=download)
@@ -131,25 +141,27 @@ class CollieglotInputsTest(unittest.TestCase):
 
     def test_verify_receipt_rejects_withdrawn_or_mutated_release(self):
         commit, digest = 'a' * 40, 'b' * 64
-        release = make_release('0.3.0', digest, release_id=7)
-        ref = {'ref': 'refs/tags/collieglot-v0.3.0', 'object': {'sha': commit, 'type': 'commit'}}
+        release = make_release('0.9.0-1', digest, release_id=7)
+        ref = {'ref': 'refs/tags/collieglot-v0.9.0-1', 'object': {'sha': commit, 'type': 'commit'}}
         receipt = {
-            'release_id': 7, 'tag': 'collieglot-v0.3.0', 'version_name': '0.3.0', 'version_code': 42,
+            'release_id': 7, 'tag': 'collieglot-v0.9.0-1', 'version_name': '0.9.0-1', 'version_code': 42,
             'ref_sha': commit, 'commit': commit, 'bytes': 3, 'sha256': digest, 'asset_id': 5,
         }
         api = lambda ep: ref if '/git/ref/' in ep else release
         self.assertEqual(subject.verify_receipt(receipt, api=api)['release_id'], 7)
-        prerelease = make_release('0.3.0', digest, release_id=7, prerelease=True)
+        prerelease = make_release('0.9.0-1', digest, release_id=7, prerelease=True)
         with self.assertRaisesRegex(ValueError, 'full release'):
             subject.verify_receipt(receipt, api=lambda ep: ref if '/git/ref/' in ep else prerelease)
-        moved_ref = {'ref': 'refs/tags/collieglot-v0.3.0', 'object': {'sha': 'c' * 40, 'type': 'commit'}}
+        moved_ref = {'ref': 'refs/tags/collieglot-v0.9.0-1', 'object': {'sha': 'c' * 40, 'type': 'commit'}}
         with self.assertRaisesRegex(ValueError, 'changed after staging'):
             subject.verify_receipt(receipt, api=lambda ep: moved_ref if '/git/ref/' in ep else release)
+        with self.assertRaisesRegex(ValueError, 'changed after staging'):
+            subject.verify_receipt(receipt, api=lambda ep: ref if '/git/ref/' in ep else make_release('0.9.0-1', 'c' * 64))
 
     def test_listing_comes_from_tagged_commit_and_enforces_brand_assets(self):
         commit, digest = 'a' * 40, 'b' * 64
-        release = make_release('0.3.0', digest)
-        ref = {'ref': 'refs/tags/collieglot-v0.3.0', 'object': {'sha': commit, 'type': 'commit'}}
+        release = make_release('0.9.0-1', digest)
+        ref = {'ref': 'refs/tags/collieglot-v0.9.0-1', 'object': {'sha': commit, 'type': 'commit'}}
         def api(endpoint):
             return ref if '/git/ref/' in endpoint else release
         class Reader:
@@ -173,15 +185,15 @@ class CollieglotInputsTest(unittest.TestCase):
                 return entries
             def blob(self, entry): return b'hello' if entry['size'] == 5 else b'\x89PNG\r\n\x1a\nX'
         identity = {'package': channels.COLLIEGLOT.package, 'version_code': 42,
-                    'version_name': '0.3.0', 'apk_certificate_sha256': channels.COLLIEGLOT.apk_certificate}
+                    'version_name': '0.9.0-1', 'apk_certificate_sha256': channels.COLLIEGLOT.apk_certificate}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(subject, 'MetadataReader', Reader), \
                     patch.object(subject.inputs, 'apk_identity', return_value=identity):
                 result = subject.stage(root/'app.apk', root/'listing', root, api=api,
                     download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
-            self.assertEqual(result['tag'], 'collieglot-v0.3.0')
-            self.assertEqual(result['version_name'], '0.3.0')
+            self.assertEqual(result['tag'], 'collieglot-v0.9.0-1')
+            self.assertEqual(result['version_name'], '0.9.0-1')
             self.assertEqual(result['version_code'], 42)
             self.assertEqual(result['commit'], commit)
             for name in ('title.txt', 'short_description.txt', 'full_description.txt', 'changelogs/42.txt'):
@@ -195,7 +207,7 @@ class CollieglotInputsTest(unittest.TestCase):
                 out = root/('gallery' + str(len(names)))
                 with patch.object(subject, 'MetadataReader', Reader), \
                         patch.object(subject.inputs, 'apk_identity', return_value=identity):
-                    subject.stage(root/(out.name + '.apk'), out, root, tag='collieglot-v0.3.0', api=api,
+                    subject.stage(root/(out.name + '.apk'), out, root, tag='collieglot-v0.9.0-1', api=api,
                                   download=lambda url, apk, size, sha, **kw: apk.write_bytes(b'apk'))
                 self.assertEqual({p.name for p in (out/'en-US/images/phoneScreenshots').iterdir()}, names)
 

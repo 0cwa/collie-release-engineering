@@ -57,6 +57,11 @@ class ServedCollieglotTest(unittest.TestCase):
                     apk_reader=lambda filename, size, actual_digest: None)
 
         self.assertTrue(check(data))
+        data['packages'][channels.COLLIEGLOT.package]['versions'][digest]['manifest']['versionName'] = '0.9.0-1'
+        self.assertTrue(check(data, latest_version='0.9.0-1'))
+        with self.assertRaisesRegex(ValueError, 'published release'):
+            check(data, latest_version='0.9.0-1', expected_digest='a' * 64)
+        data['packages'][channels.COLLIEGLOT.package]['versions'][digest]['manifest']['versionName'] = '0.3.0'
         with self.assertRaisesRegex(ValueError, 'published release'):
             check(data, latest_version='0.4.0')
         with self.assertRaisesRegex(ValueError, 'published release'):
