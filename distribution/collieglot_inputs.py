@@ -9,7 +9,7 @@ import release_inputs as inputs
 from release_inputs import MetadataReader
 
 REPO = '0cwa/Collieglot'
-TAG = re.compile(r'collieglot-v([0-9]+\.[0-9]+\.[0-9]+)')
+TAG = re.compile(r'collieglot-v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?)')
 PREFIX = 'fastlane/metadata/android'
 
 
