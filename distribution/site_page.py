@@ -4,7 +4,7 @@ from pathlib import Path
 from string import Template
 from urllib.parse import urlsplit,urlunsplit,urljoin
 
-from channel_profile import BETA
+from channel_profile import BETA, COLLIEGLOT, SPEECHDOG
 ROOT=Path(__file__).with_name('site')
 STATIC=frozenset('assets/'+name for name in ('site.css','site.js','manrope.ttf','sora.ttf','manrope-OFL.txt','sora-OFL.txt','collie-icon.svg'))
 
@@ -56,7 +56,12 @@ def render(output,repo_url=None,repo_cert=None,apk_cert=None,download=None,*,sta
         beta_signer = ':'.join(BETA.apk_certificate.upper()[i:i+2] for i in range(0, 64, 2))
         beta_verification = f'''<div><dt>Collie TrailBlazer (Beta) package</dt><dd><code>{BETA.package}</code></dd></div>
         <div><dt>Collie TrailBlazer (Beta) APK signing SHA-256</dt><dd><code>{beta_signer}</code></dd></div>'''
-    verification=f'''<section class="verification" id="verification" aria-labelledby="verification-title"><div class="verification-heading"><h2 id="verification-title">Verification</h2><button class="copy-icon" type="button" data-copy-verification aria-label="Copy package and APK signing SHA256" aria-describedby="verification-copy-status" title="Copy verification details" hidden>{ICON}</button></div><dl class="verification-values"><div><dt>{stable_label}Package</dt><dd><code id="verification-package">{package}</code></dd></div><div><dt>{stable_label}APK signing SHA-256</dt><dd><code id="verification-signer">{signer}</code></dd></div>{beta_verification}</dl><p class="copy-status" id="verification-copy-status" role="status" aria-live="polite"></p><textarea class="copy-fallback" id="verification-copy-fallback" aria-label="Verification details selected for manual copying" rows="2" readonly hidden></textarea><noscript><p class="copy-status">Select the package and APK signing SHA256 above to copy them.</p></noscript><p class="verification-docs"><a href="https://github.com/0cwa/collie-release-engineering/tree/main/distribution">Verification details</a></p></section>'''
+    companion_verification = ''
+    for profile in (SPEECHDOG, COLLIEGLOT):
+        companion_signer = ':'.join(profile.apk_certificate.upper()[i:i+2] for i in range(0, 64, 2))
+        companion_verification += f'''<div><dt>{profile.app_title} package</dt><dd><code>{profile.package}</code></dd></div>
+        <div><dt>{profile.app_title} APK signing SHA-256</dt><dd><code>{companion_signer}</code></dd></div>'''
+    verification=f'''<section class="verification" id="verification" aria-labelledby="verification-title"><div class="verification-heading"><h2 id="verification-title">Verification</h2><button class="copy-icon" type="button" data-copy-verification aria-label="Copy package and APK signing SHA256" aria-describedby="verification-copy-status" title="Copy verification details" hidden>{ICON}</button></div><dl class="verification-values"><div><dt>{stable_label}Package</dt><dd><code id="verification-package">{package}</code></dd></div><div><dt>{stable_label}APK signing SHA-256</dt><dd><code id="verification-signer">{signer}</code></dd></div>{beta_verification}{companion_verification}</dl><p class="copy-status" id="verification-copy-status" role="status" aria-live="polite"></p><textarea class="copy-fallback" id="verification-copy-fallback" aria-label="Verification details selected for manual copying" rows="2" readonly hidden></textarea><noscript><p class="copy-status">Select the package and APK signing SHA256 above to copy them.</p></noscript><p class="verification-docs">The copy button copies Collie’s package and signer. Companion versions in the repository may differ from GitHub releases or be unavailable. Check <a href="https://github.com/0cwa/SpeechDog/releases">SpeechDog releases</a> and <a href="https://github.com/0cwa/Collieglot/releases">Collieglot releases</a> for downloads.</p><p class="verification-docs"><a href="https://github.com/0cwa/collie-release-engineering/tree/main/distribution">Verification details</a></p></section>'''
     content+=verification
     if include_trailblazer:
         content += ('<p class="note">If you added the old TrailBlazer repository, remove it and add this '

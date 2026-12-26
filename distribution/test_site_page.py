@@ -95,6 +95,23 @@ class SitePageTest(unittest.TestCase):
             self.assertIn(f'>{profile.package}</code>', text)
             self.assertIn(f'>{signer}</code>', text)
 
+    def test_companion_verification_is_reachable_and_does_not_claim_feed_versions(self):
+        import channel_profile as channels
+        for state in ('native', 'inactive', 'preview', 'active'):
+            with self.subTest(state=state):
+                self.render(state)
+                text = (self.root/state/'index.html').read_text()
+                self.assertIn('<a href="#verification">Verification</a>', text)
+                section = text.split('<section class="verification" id="verification"', 1)[1].split('</section>', 1)[0]
+                for profile, url in ((channels.SPEECHDOG, 'https://github.com/0cwa/SpeechDog/releases'),
+                                     (channels.COLLIEGLOT, 'https://github.com/0cwa/Collieglot/releases')):
+                    signer = ':'.join(profile.apk_certificate.upper()[i:i+2] for i in range(0, 64, 2))
+                    self.assertIn(f'{profile.app_title} package</dt><dd><code>{profile.package}</code>', section)
+                    self.assertIn(f'{profile.app_title} APK signing SHA-256</dt><dd><code>{signer}</code>', section)
+                    self.assertIn(f'href="{url}"', section)
+                self.assertIn('may differ from GitHub releases or be unavailable', section)
+                self.assertIn('copy button copies Collie’s package and signer', section)
+
     def test_verification_defaults_to_canonical_signer_when_input_omits_it(self):
         s.render(self.root/'inactive','https://repo.collie.im/fdroid/repo/','a'*64,None,'https://github.com/0cwa/collieim-android/releases/download/v1/collie.apk',state='inactive')
         text=(self.root/'inactive/index.html').read_text();signer=':'.join(binary_repo.APK_CERTIFICATE.upper()[i:i+2] for i in range(0,64,2))
