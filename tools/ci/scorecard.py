@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only quality scorecard across all nine public Collie repositories.
+"""Read-only quality scorecard across all ten public Collie repositories.
 
 Collects health indicators from the GitHub REST API (or an offline JSON snapshot
 for deterministic tests):
@@ -31,6 +31,7 @@ REPOSITORIES = (
     "0cwa/collie-barkup",
     "0cwa/collie-whistle",
     "0cwa/Collieglot",
+    "0cwa/SpeechDog",
     "0cwa/collie-release-engineering",
 )
 

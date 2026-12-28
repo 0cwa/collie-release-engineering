@@ -24,6 +24,7 @@ REPOSITORIES = {
     '0cwa/collie-barkup',
     '0cwa/collie-whistle',
     '0cwa/Collieglot',
+    '0cwa/SpeechDog',
     '0cwa/collie-release-engineering',
 }
 

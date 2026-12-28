@@ -274,9 +274,10 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(checker.report({'repositories': {APP: self.app}}, snapshot)[0]['status'], 'UNKNOWN')
 
-    def test_policy_covers_all_nine_public_repositories_and_settings(self):
+    def test_policy_covers_all_ten_public_repositories_and_settings(self):
         self.assertEqual(set(self.policy['repositories']), checker.REPOSITORIES)
-        self.assertEqual(len(checker.REPOSITORIES), 9)
+        self.assertEqual(len(checker.REPOSITORIES), 10)
+        self.assertIn('0cwa/SpeechDog', checker.REPOSITORIES)
         required_types = {'deletion', 'non_fast_forward', 'pull_request', 'required_signatures', 'required_status_checks'}
         for repo, desired in self.policy['repositories'].items():
             with self.subTest(repository=repo):
