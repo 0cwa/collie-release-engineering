@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Verify cross-repository contract pins across local Collie checkouts.
 
-Checks pinned contract manifests in collieim-android against their upstream
+Checks pinned contract manifests (and unmanifested direct vector fixtures such
+as colliesocket-remote-control-v2) in collieim-android against their upstream
 producer repositories (such as 0cwa/colliesocket) so silent fixture drift,
 unlisted files, or missing checkouts fail closed without editing any checkout.
 """
@@ -45,6 +46,25 @@ CONTRACTS = (
         "producer": "colliesocket",
         "producer_prefix": "contracts/encrypted-push/v4",
         "require_full_producer_tree": True,
+    },
+    {
+        "name": "colliesocket-backup-offer-v1",
+        "consumer": "collieim-android",
+        "manifest": "app/src/test/resources/colliesocket-backup-offer-v1/copy-manifest.json",
+        "producer": "colliesocket",
+        "producer_prefix": "contracts/backup-offer/v1",
+        "require_full_producer_tree": True,
+    },
+    {
+        # Direct vector copy without copy-manifest.json; verify vectors.json
+        # against producer origin/main and reject unlisted consumer files.
+        "name": "colliesocket-remote-control-v2",
+        "consumer": "collieim-android",
+        "consumer_dir": "app/src/test/resources/colliesocket-remote-control-v2",
+        "direct_files": {
+            "vectors.json": "contracts/remote-control/v2/fixtures/vectors.json",
+        },
+        "producer": "colliesocket",
     },
 )
 
@@ -243,6 +263,72 @@ def verify_manifest_against_producer(
     return errors
 
 
+def verify_direct_files_against_consumer(
+    consumer_root: Path, consumer_dir_rel: str, direct_files: dict[str, str]
+) -> list[str]:
+    errors: list[str] = []
+    base_dir = consumer_root / consumer_dir_rel
+    if base_dir.is_symlink() or not base_dir.is_dir():
+        return [f"missing consumer contract directory: {base_dir}"]
+
+    expected_paths: set[str] = set()
+    for rel in direct_files:
+        if not is_safe_rel_path(rel):
+            errors.append(f"{consumer_dir_rel}: unsafe relative path {rel!r}")
+            continue
+        expected_paths.add(rel)
+        target = base_dir / rel
+        if target.is_symlink() or not target.is_file():
+            errors.append(f"{consumer_dir_rel}: missing or symlinked direct file {rel}")
+            continue
+        try:
+            target.resolve().relative_to(base_dir.resolve())
+        except ValueError:
+            errors.append(f"{consumer_dir_rel}: path escapes contract directory {rel}")
+
+    for path in sorted(base_dir.rglob("*")):
+        if path.is_dir() and not path.is_symlink():
+            continue
+        rel_actual = path.relative_to(base_dir).as_posix()
+        if rel_actual not in expected_paths:
+            errors.append(f"{consumer_dir_rel}: unlisted file in consumer directory: {rel_actual}")
+    return errors
+
+
+def verify_direct_files_against_producer(
+    producer_root: Path, consumer_root: Path, consumer_dir_rel: str, direct_files: dict[str, str]
+) -> list[str]:
+    errors: list[str] = []
+    main_commit = _producer_main_ref(producer_root)
+    if not main_commit:
+        return [f"producer {producer_root.name} has no resolvable main/HEAD commit"]
+
+    base_dir = consumer_root / consumer_dir_rel
+    for consumer_rel, producer_rel in direct_files.items():
+        if not is_safe_rel_path(consumer_rel) or not is_safe_rel_path(producer_rel):
+            errors.append(f"{consumer_dir_rel}: unsafe relative mapping {consumer_rel!r} -> {producer_rel!r}")
+            continue
+        target = base_dir / consumer_rel
+        if target.is_symlink() or not target.is_file():
+            continue
+        spec = f"{main_commit}:{producer_rel}"
+        blob = subprocess.run(
+            ["git", "-C", str(producer_root), "cat-file", "blob", spec],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if blob.returncode != 0:
+            errors.append(f"producer {producer_root.name} missing {spec}")
+            continue
+        consumer_hash = sha256_bytes(target.read_bytes())
+        producer_hash = sha256_bytes(blob.stdout)
+        if consumer_hash != producer_hash:
+            errors.append(
+                f"producer {producer_root.name} {spec} hash mismatch (consumer {consumer_hash}, git {producer_hash})"
+            )
+    return errors
+
+
 def check_all(dev_root: Path) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for item in CONTRACTS:
@@ -255,26 +341,39 @@ def check_all(dev_root: Path) -> list[dict[str, Any]]:
                 "errors": [f"missing consumer checkout {consumer_root}"],
             })
             continue
-        pin_file = item.get("pin_file")
-        allowed_meta = {pin_file} if isinstance(pin_file, str) else set()
-        manifest, errors = verify_manifest_against_consumer(
-            consumer_root, item["manifest"], allowed_metadata_files=allowed_meta
-        )
-        pinned_rev = None
-        if isinstance(pin_file, str):
-            pinned_rev = _read_pin_revision((consumer_root / item["manifest"]).parent, pin_file)
-        if not producer_root.is_dir():
-            errors.append(f"missing producer checkout {producer_root}")
-        elif manifest and not errors:
-            errors.extend(
-                verify_manifest_against_producer(
-                    producer_root,
-                    item["producer_prefix"],
-                    manifest,
-                    pinned_revision=pinned_rev,
-                    require_full_producer_tree=bool(item.get("require_full_producer_tree", True)),
-                )
+        if "direct_files" in item:
+            errors = verify_direct_files_against_consumer(
+                consumer_root, item["consumer_dir"], item["direct_files"]
             )
+            if not producer_root.is_dir():
+                errors.append(f"missing producer checkout {producer_root}")
+            elif not errors:
+                errors.extend(
+                    verify_direct_files_against_producer(
+                        producer_root, consumer_root, item["consumer_dir"], item["direct_files"]
+                    )
+                )
+        else:
+            pin_file = item.get("pin_file")
+            allowed_meta = {pin_file} if isinstance(pin_file, str) else set()
+            manifest, errors = verify_manifest_against_consumer(
+                consumer_root, item["manifest"], allowed_metadata_files=allowed_meta
+            )
+            pinned_rev = None
+            if isinstance(pin_file, str):
+                pinned_rev = _read_pin_revision((consumer_root / item["manifest"]).parent, pin_file)
+            if not producer_root.is_dir():
+                errors.append(f"missing producer checkout {producer_root}")
+            elif manifest and not errors:
+                errors.extend(
+                    verify_manifest_against_producer(
+                        producer_root,
+                        item["producer_prefix"],
+                        manifest,
+                        pinned_revision=pinned_rev,
+                        require_full_producer_tree=bool(item.get("require_full_producer_tree", True)),
+                    )
+                )
         results.append({
             "contract": item["name"],
             "status": "OK" if not errors else "DRIFT",
