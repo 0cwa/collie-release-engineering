@@ -11,6 +11,9 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    exclude-paths:
+      - .github/workflows/pages-release.yml
+      - .github/workflows/feeds.yml
     schedule:
       interval: monthly
     groups:

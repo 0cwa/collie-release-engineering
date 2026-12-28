@@ -83,13 +83,28 @@ class PolicyTest(unittest.TestCase):
     def test_hidden_bypass_and_partial_pattern_coverage_are_unknown(self):
         hidden = copy.deepcopy(self.immutable)
         del hidden['bypass_actors']
-        self.assertEqual(self.status([hidden]), 'UNKNOWN')
+        status, detail = checker.rule_status([hidden], self.immutable, 'refs/tags/v*', IMMUTABLE, 'refs/heads/main')
+        self.assertEqual(status, 'UNKNOWN')
+        self.assertIn('Visible rule parameters match', detail)
         partial = copy.deepcopy(self.immutable)
         partial['conditions']['ref_name']['exclude'] = ['refs/tags/v8.35.2']
         self.assertEqual(self.status([partial]), 'UNKNOWN')
         wildcard = copy.deepcopy(self.immutable)
         wildcard['conditions']['ref_name']['include'] = ['refs/tags/*']
         self.assertEqual(self.status([wildcard]), 'UNKNOWN')
+
+    def test_hidden_bypass_still_reports_drift_when_visible_parameters_mismatch(self):
+        desired = self.policy['repositories'][ENGINEERING]['rulesets'][0]['request']
+        checks_rule = next(r for r in desired['rules'] if r['type'] == 'required_status_checks')
+        observed = copy.deepcopy(desired)
+        del observed['bypass_actors']
+        for r in observed['rules']:
+            if r['type'] == 'required_status_checks':
+                r['parameters']['required_status_checks'] = []
+        self.assertEqual(
+            self.status([observed], desired, 'refs/heads/main', checks_rule),
+            'DRIFT',
+        )
 
     def test_unknown_enforcement_target_and_malformed_rules_prevent_creation_ok(self):
         changes = [
