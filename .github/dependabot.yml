@@ -1,0 +1,18 @@
+# Keep workflow action SHAs updated monthly while keeping release workflow pin
+# assertions reviewed in PRs (`distribution/test_pages_workflow.py` and
+# `distribution/test_retained_artifacts.py` verify exact pinned action commits).
+#
+# Python dependencies under `distribution/` are intentionally excluded here:
+# `distribution/requirements.txt` is hash-locked via
+# `uv pip compile --generate-hashes distribution/requirements.in`,
+# `distribution/site-requirements.txt` must stay an exact subset of it, and
+# `distribution/build-requirements.txt` is asserted by `test_pages_workflow.py`.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      minor-actions-dependencies:
+        update-types: [minor, patch]
