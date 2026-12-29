@@ -1,0 +1,81 @@
+name: Policy and contract drift
+on:
+  schedule:
+    - cron: '15 1 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: governance-drift
+  cancel-in-progress: false
+jobs:
+  policy-drift:
+    name: Advisory repository policy drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.14'
+      - name: Run advisory repository policy report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo '## Repository policy drift (advisory)'
+            echo '```text'
+            python3 tools/repository_policy.py
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  contract-drift:
+    name: Cross-repo contract drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: repo
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/collieim-android
+          ref: main
+          path: checkouts/collieim-android
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0cwa/colliesocket
+          ref: main
+          fetch-depth: 0
+          path: checkouts/colliesocket
+          persist-credentials: false
+      - name: Expose checked-out tips as origin/main
+        run: |
+          git -C checkouts/collieim-android update-ref refs/remotes/origin/main HEAD
+          git -C checkouts/colliesocket update-ref refs/remotes/origin/main HEAD
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12.14'
+      - name: Verify cross-repo contract pins (advisory)
+        run: |
+          set +e
+          output=$(python3 repo/tools/contracts/check_drift.py --dev-root "$PWD/checkouts" 2>&1)
+          rc=$?
+          {
+            echo '## Cross-repo contract drift (advisory)'
+            echo '```text'
+            printf '%s\n' "$output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$output"
+          if [ "$rc" -ne 0 ]; then
+            echo "::warning::Contract drift or missing pins detected (exit $rc); see summary."
+          fi

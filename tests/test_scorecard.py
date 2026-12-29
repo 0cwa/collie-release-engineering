@@ -100,6 +100,11 @@ class ScorecardTest(unittest.TestCase):
             parsed = json.loads(out.getvalue())
             self.assertEqual(parsed["schema"], 1)
 
+    def test_scorecard_includes_all_ten_public_repositories(self):
+        self.assertEqual(len(scorecard.REPOSITORIES), 10)
+        self.assertIn("0cwa/SpeechDog", scorecard.REPOSITORIES)
+        self.assertIn("0cwa/Collieglot", scorecard.REPOSITORIES)
+
 
 if __name__ == "__main__":
     unittest.main()

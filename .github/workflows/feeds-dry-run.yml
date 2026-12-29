@@ -10,6 +10,7 @@ on:
       - distribution/release_inputs.py
       - distribution/native_generations.py
       - distribution/beta_inputs.py
+      - distribution/companion_release.py
       - distribution/collieglot_inputs.py
       - distribution/collieglot_served.py
       - distribution/collieglot-metadata/**

@@ -83,13 +83,28 @@ class PolicyTest(unittest.TestCase):
     def test_hidden_bypass_and_partial_pattern_coverage_are_unknown(self):
         hidden = copy.deepcopy(self.immutable)
         del hidden['bypass_actors']
-        self.assertEqual(self.status([hidden]), 'UNKNOWN')
+        status, detail = checker.rule_status([hidden], self.immutable, 'refs/tags/v*', IMMUTABLE, 'refs/heads/main')
+        self.assertEqual(status, 'UNKNOWN')
+        self.assertIn('Visible rule parameters match', detail)
         partial = copy.deepcopy(self.immutable)
         partial['conditions']['ref_name']['exclude'] = ['refs/tags/v8.35.2']
         self.assertEqual(self.status([partial]), 'UNKNOWN')
         wildcard = copy.deepcopy(self.immutable)
         wildcard['conditions']['ref_name']['include'] = ['refs/tags/*']
         self.assertEqual(self.status([wildcard]), 'UNKNOWN')
+
+    def test_hidden_bypass_still_reports_drift_when_visible_parameters_mismatch(self):
+        desired = self.policy['repositories'][ENGINEERING]['rulesets'][0]['request']
+        checks_rule = next(r for r in desired['rules'] if r['type'] == 'required_status_checks')
+        observed = copy.deepcopy(desired)
+        del observed['bypass_actors']
+        for r in observed['rules']:
+            if r['type'] == 'required_status_checks':
+                r['parameters']['required_status_checks'] = []
+        self.assertEqual(
+            self.status([observed], desired, 'refs/heads/main', checks_rule),
+            'DRIFT',
+        )
 
     def test_unknown_enforcement_target_and_malformed_rules_prevent_creation_ok(self):
         changes = [
@@ -274,9 +289,10 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(checker.report({'repositories': {APP: self.app}}, snapshot)[0]['status'], 'UNKNOWN')
 
-    def test_policy_covers_all_nine_public_repositories_and_settings(self):
+    def test_policy_covers_all_ten_public_repositories_and_settings(self):
         self.assertEqual(set(self.policy['repositories']), checker.REPOSITORIES)
-        self.assertEqual(len(checker.REPOSITORIES), 9)
+        self.assertEqual(len(checker.REPOSITORIES), 10)
+        self.assertIn('0cwa/SpeechDog', checker.REPOSITORIES)
         required_types = {'deletion', 'non_fast_forward', 'pull_request', 'required_signatures', 'required_status_checks'}
         for repo, desired in self.policy['repositories'].items():
             with self.subTest(repository=repo):

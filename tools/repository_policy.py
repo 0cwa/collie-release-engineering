@@ -24,6 +24,7 @@ REPOSITORIES = {
     '0cwa/collie-barkup',
     '0cwa/collie-whistle',
     '0cwa/Collieglot',
+    '0cwa/SpeechDog',
     '0cwa/collie-release-engineering',
 }
 
@@ -167,6 +168,7 @@ def same_rule(actual: dict[str, Any], desired: dict[str, Any]) -> bool:
 def rule_status(observed: list[dict[str, Any]], request: dict[str, Any],
                 wanted: str, rule: dict[str, Any], default_ref: str) -> tuple[str, str]:
     matched = False
+    matched_params_hidden_bypass = False
     unknown = False
     conflicting_creation = False
     for actual in observed:
@@ -189,21 +191,33 @@ def rule_status(observed: list[dict[str, Any]], request: dict[str, Any],
         candidates = [x for x in rules if isinstance(x, dict) and x.get('type') == rule['type']]
         if not candidates:
             continue
-        bypass = actors(actual.get('bypass_actors'))
-        if scope is None or bypass is None:
+        if scope is None:
             unknown = True
+            continue
+        params_match = any(same_rule(x, rule) for x in candidates)
+        bypass = actors(actual.get('bypass_actors'))
+        if bypass is None:
+            # GitHub hides bypass_actors from read-only tokens; still compare
+            # visible rule parameters so missing checks or mismatched params
+            # report DRIFT instead of UNKNOWN.
+            if params_match:
+                matched_params_hidden_bypass = True
+            if rule['type'] == 'creation':
+                unknown = True
             continue
         same_bypass = bypass == actors(request['bypass_actors'])
         if rule['type'] == 'creation' and not same_bypass:
             # Another creation restriction still applies even when the desired
             # creation rule exists. Do not say the maintainer can create tags.
             conflicting_creation = True
-        if same_bypass and any(same_rule(x, rule) for x in candidates):
+        if same_bypass and params_match:
             matched = True
     if conflicting_creation:
         return 'DRIFT', 'A matching creation rule has different bypass actors; review their combined effect.'
     if matched and (rule['type'] != 'creation' or not unknown):
         return 'OK', 'Covered by active rulesets with the reviewed parameters and bypass actors.'
+    if matched_params_hidden_bypass and not unknown:
+        return 'UNKNOWN', 'Visible rule parameters match, but bypass_actors were omitted by the API token; verify bypass actors manually.'
     if unknown:
         return 'UNKNOWN', 'Rule details, bypass visibility, or pattern coverage need manual review.'
     return 'DRIFT', 'No active ruleset coverage with the reviewed parameters and bypass actors.'

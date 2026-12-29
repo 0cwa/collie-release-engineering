@@ -32,6 +32,7 @@ class ContractDriftTest(unittest.TestCase):
             ("contracts/encrypted-push/v3", "app/src/test/resources/colliesocket-contract-v3", False),
             ("contracts/pairing/v1", "app/src/test/resources/colliesocket-pairing-v1", True),
             ("contracts/encrypted-push/v4", "app/src/test/resources/colliesocket-encrypted-push-v4", True),
+            ("contracts/backup-offer/v1", "app/src/test/resources/colliesocket-backup-offer-v1", True),
         ]
         payload = b'{"ok":true}\n'
         digest = check_drift.sha256_bytes(payload)
@@ -39,6 +40,9 @@ class ContractDriftTest(unittest.TestCase):
             f = producer / p_pref / "schema.json"
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(payload)
+        rc_v2_producer = producer / "contracts/remote-control/v2/fixtures/vectors.json"
+        rc_v2_producer.parent.mkdir(parents=True, exist_ok=True)
+        rc_v2_producer.write_bytes(payload)
         rev = _commit_all(producer, "initial contracts")
 
         for _, c_dir, with_rev in specs:
@@ -51,6 +55,9 @@ class ContractDriftTest(unittest.TestCase):
             else:
                 (base / "PIN.txt").write_text(f"CollieSocket v3 contract pin: {rev}.\n", encoding="utf-8")
             (base / "copy-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        rc_v2_consumer = consumer / "app/src/test/resources/colliesocket-remote-control-v2/vectors.json"
+        rc_v2_consumer.parent.mkdir(parents=True, exist_ok=True)
+        rc_v2_consumer.write_bytes(payload)
         return consumer, producer, rev
 
     def test_clean_pair_passes_end_to_end(self):
@@ -72,6 +79,13 @@ class ContractDriftTest(unittest.TestCase):
                 rc = check_drift.main(["--dev-root", str(tmp)])
             self.assertEqual(rc, 1)
             self.assertIn("MISSING", buf.getvalue())
+
+            # --allow-missing exits 0 cleanly for offline runs without sibling checkouts.
+            buf_allow = io.StringIO()
+            with redirect_stdout(buf_allow):
+                rc_allow = check_drift.main(["--dev-root", str(tmp), "--allow-missing"])
+            self.assertEqual(rc_allow, 0)
+            self.assertIn("MISSING", buf_allow.getvalue())
 
             # Consumer present, producer absent -> must still fail closed (DRIFT).
             consumer, producer, _ = self._make_pair(tmp)
@@ -118,6 +132,30 @@ class ContractDriftTest(unittest.TestCase):
             res = {r["contract"]: r for r in check_drift.check_all(tmp)}
             self.assertEqual(res["colliesocket-encrypted-push-v4"]["status"], "DRIFT")
             self.assertTrue(any("ahead of pin" in e for e in res["colliesocket-encrypted-push-v4"]["errors"]))
+
+    def test_backup_offer_and_remote_control_v2_drift_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            consumer, producer, _ = self._make_pair(tmp)
+
+            # Unlisted file in remote-control-v2 consumer directory fails closed.
+            extra_rc = consumer / "app/src/test/resources/colliesocket-remote-control-v2/extra.json"
+            extra_rc.write_text("{}", encoding="utf-8")
+            res = {r["contract"]: r for r in check_drift.check_all(tmp)}
+            self.assertEqual(res["colliesocket-remote-control-v2"]["status"], "DRIFT")
+            self.assertTrue(any("unlisted file" in e for e in res["colliesocket-remote-control-v2"]["errors"]))
+            extra_rc.unlink()
+
+            # Producer change on remote-control-v2 vectors.json fails closed.
+            (producer / "contracts/remote-control/v2/fixtures/vectors.json").write_bytes(b'{"ok":false}\n')
+            # Producer change on backup-offer-v1 also fails closed as ahead of pin.
+            (producer / "contracts/backup-offer/v1/schema.json").write_bytes(b'{"ok":false}\n')
+            _commit_all(producer, "update backup-offer and remote-control-v2")
+            res = {r["contract"]: r for r in check_drift.check_all(tmp)}
+            self.assertEqual(res["colliesocket-backup-offer-v1"]["status"], "DRIFT")
+            self.assertTrue(any("ahead of pin" in e for e in res["colliesocket-backup-offer-v1"]["errors"]))
+            self.assertEqual(res["colliesocket-remote-control-v2"]["status"], "DRIFT")
+            self.assertTrue(any("hash mismatch" in e for e in res["colliesocket-remote-control-v2"]["errors"]))
 
 
 if __name__ == "__main__":
