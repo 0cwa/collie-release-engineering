@@ -365,6 +365,7 @@ def run_live_replay(fp, origin: str, head: str, waiting: dict[str, tuple[str, st
                 "base_conflict_count": len(origin_conflicts),
                 "head_conflict_count": len(head_conflicts),
                 "added_conflict_lines": int(magnitude["totals"]["added_body_lines"]),
+                "removed_conflict_lines": int(magnitude["totals"]["removed_body_lines"]),
                 "status": "ok",
             }
         except Exception as error:
@@ -377,6 +378,7 @@ def run_live_replay(fp, origin: str, head: str, waiting: dict[str, tuple[str, st
                 "base_conflict_count": 0,
                 "head_conflict_count": 0,
                 "added_conflict_lines": 0,
+                "removed_conflict_lines": 0,
                 "status": "unavailable",
             }
     return results
@@ -1025,6 +1027,7 @@ def live_replay_lines(report, inline_code=None, config=None) -> list[str]:
             continue
         added_paths = entry.get("added_conflict_paths") or []
         added_lines = int(entry.get("added_conflict_lines") or 0)
+        removed_lines = entry.get("removed_conflict_lines")
         raw_unknown = entry.get("unknown_paths")
         if isinstance(raw_unknown, int) and not isinstance(raw_unknown, bool):
             unknown_count = max(0, raw_unknown)
@@ -1044,17 +1047,20 @@ def live_replay_lines(report, inline_code=None, config=None) -> list[str]:
                 lines.append(
                     f"- Waiting {label} {ref}: this PR adds {plural(len(added_paths), 'conflicting file')} ({listing})."
                 )
-        elif added_lines > 0:
-            if unknown_count:
-                lines.append(
-                    f"- Waiting {label} {ref}: this PR adds {plural(added_lines, 'conflict line')} "
-                    f"in already-conflicting file(s); {unknown_note}."
-                )
+        elif added_lines or removed_lines:
+            # A replacement contributes its entire new body to added_lines,
+            # even if it is shorter. Older reports lack the old body count.
+            if removed_lines is None:
+                change = "conflict lines changed, net change unknown"
             else:
-                lines.append(
-                    f"- Waiting {label} {ref}: this PR adds {plural(added_lines, 'conflict line')} "
-                    f"in already-conflicting file(s)."
-                )
+                delta = added_lines - removed_lines
+                if delta:
+                    direction = "more" if delta > 0 else "fewer"
+                    change = plural(abs(delta), f"{direction} measured conflict line") + " overall"
+                else:
+                    change = "conflict text changed with no net change in measured lines"
+            note = f"; {unknown_note}" if unknown_count else ""
+            lines.append(f"- Waiting {label} {ref}: {change}{note}.")
         elif unknown_count:
             if unknown_list:
                 listing = _format_path_list(unknown_list, fmt_path)
