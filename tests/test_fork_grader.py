@@ -980,6 +980,26 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 grade.parse_waiting_upstreams([bad])
 
+    def test_live_replay_uses_net_body_lines_for_replacements_and_removals(self):
+        self.git("checkout", "-b", "pr/replace", self.fork_base)
+        self.write("ts/preexisting.ts", "first\nsecond\nthird\nexport const keep = 1;\n")
+        base = self.commit("grow inherited conflict")
+        waiting = {"signal": ("v8.40.0", self.waiting_sha)}
+        for text, added, removed, message in (
+            ("short", 2, 4, "2 fewer measured conflict lines overall"),
+            ("replacement", 2, 2, "conflict text changed with no net change in measured lines"),
+            ("export const pre = 'base';", 0, 2, "2 fewer measured conflict lines overall"),
+        ):
+            with self.subTest(text=text):
+                self.write("ts/preexisting.ts", text + "\nexport const keep = 1;\n")
+                head = self.commit("replace or remove conflict")
+                report = grade.analyze(fp, base, head, config=self.cfg, waiting_upstreams=waiting)
+                entry = report["live_replay"]["signal"]
+                self.assertEqual((entry["added_conflict_lines"], entry["removed_conflict_lines"]), (added, removed))
+                self.assertIn(message, "\n".join(grade.live_replay_lines(report, config=self.cfg)))
+                self.assertEqual(report["grade"], grade.analyze(fp, base, head, config=self.cfg)["grade"])
+                base = head
+
     def test_live_replay_conflict_clean_and_preexisting(self):
         waiting = {"signal": ("v8.40.0", self.waiting_sha)}
 
@@ -995,7 +1015,7 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
         self.assertEqual(live["base_conflict_count"], 1)
         self.assertEqual(live["head_conflict_count"], 2)
         self.assertEqual(live["added_conflict_paths"], ["ts/shared/util.ts"])
-        self.assertGreater(live["added_conflict_lines"], 0)
+        self.assertEqual((live["added_conflict_lines"], live["removed_conflict_lines"]), (2, 0))
         rendered_conflict = "\n".join(grade.render(report_conflict, fp.inline_code, config=self.cfg))
         self.assertIn(
             "- Waiting Signal Desktop v8.40.0: this PR adds 1 conflicting file (`ts/shared/util.ts`).",
@@ -1024,9 +1044,9 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
         live_more = report_more["live_replay"]["signal"]
         self.assertEqual(live_more["status"], "ok")
         self.assertEqual(live_more["added_conflict_paths"], [])
-        self.assertGreater(live_more["added_conflict_lines"], 0)
         rendered_more = "\n".join(grade.render(report_more, fp.inline_code, config=self.cfg))
-        self.assertIn("in already-conflicting file(s).", rendered_more)
+        self.assertEqual((live_more["added_conflict_lines"], live_more["removed_conflict_lines"]), (3, 2))
+        self.assertIn("1 more measured conflict line overall.", rendered_more)
 
         # 4) Missing commit or already-ancestor commit falls back silently.
         missing = {"signal": ("v9.0.0", "f" * 40)}
@@ -1460,23 +1480,26 @@ class LiveReplayAndCouplingTests(unittest.TestCase):
             "- Waiting Signal Desktop v8.40.0: 2 conflicts could not be measured (`ts/a.bin`, `ts/b.bin`).",
             rendered_plural,
         )
-        rendered_lines_unknown = "\n".join(grade.live_replay_lines({
-            "lineage_names": {"signal": "Signal Desktop"},
-            "live_replay": {
-                "signal": {
-                    "ref": "v8.40.0",
-                    "commit": waiting_del,
-                    "added_conflict_paths": [],
-                    "added_conflict_lines": 5,
-                    "unknown_paths": ["ts/a.bin"],
-                    "status": "ok",
-                }
-            },
-        }, fp.inline_code, config=cfg))
+        entry = {
+            "ref": "v8.40.0",
+            "commit": waiting_del,
+            "added_conflict_paths": [],
+            "added_conflict_lines": 5,
+            "unknown_paths": ["ts/a.bin"],
+            "status": "ok",
+        }
+        report = {"lineage_names": {"signal": "Signal Desktop"}, "live_replay": {"signal": entry}}
+        # A legacy report gives only gross additions, so the direction is unknown.
         self.assertIn(
-            "- Waiting Signal Desktop v8.40.0: this PR adds 5 conflict lines in already-conflicting file(s); "
+            "- Waiting Signal Desktop v8.40.0: conflict lines changed, net change unknown; "
             "1 conflict could not be measured.",
-            rendered_lines_unknown,
+            grade.live_replay_lines(report, fp.inline_code, config=cfg),
+        )
+        entry["removed_conflict_lines"] = 6
+        self.assertIn(
+            "- Waiting Signal Desktop v8.40.0: 1 fewer measured conflict line overall; "
+            "1 conflict could not be measured.",
+            grade.live_replay_lines(report, fp.inline_code, config=cfg),
         )
 
     def test_untrailered_upstream_merge_warning_and_no_false_positives(self):
